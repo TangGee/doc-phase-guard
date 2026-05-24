@@ -1,0 +1,20 @@
+{
+  "name": "doc-phase-guard",
+  "version": "0.1.0",
+  "description": "Stop-hook guardrails that require phase documentation and completion audits before ending coding turns.",
+  "author": {
+    "name": "doc-phase-guard contributors"
+  },
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Doc Phase Guard",
+    "shortDescription": "Require phase docs and completion audits before stopping.",
+    "longDescription": "Doc Phase Guard adds Stop hook guardrails so coding agents perform a phase documentation audit, maintain docs/index.md, and continue actionable work before ending a coding turn.",
+    "developerName": "doc-phase-guard contributors",
+    "category": "Productivity",
+    "capabilities": [
+      "Write"
+    ],
+    "defaultPrompt": "Use Doc Phase Guard while completing this coding task."
+  }
+}

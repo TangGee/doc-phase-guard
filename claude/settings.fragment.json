@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.doc-phase-guard/doc_phase_guard_hook.py"
+          }
+        ]
+      }
+    ]
+  }
+}
