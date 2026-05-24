@@ -1,31 +1,187 @@
 # doc-phase-guard
 
-Stop-hook guardrails for coding agents. The hook prevents an agent from ending a coding turn before it performs a phase documentation audit and a completion audit.
+> 中文说明在前，English follows.
 
-## Why
+`doc-phase-guard` 是一个面向 Codex / Claude Code 等编程 Agent 的 Stop hook 守卫。它会在 Agent 准备结束一轮编程工作前，要求 Agent 先完成“阶段性文档审计”和“完成度审计”。
 
-Long-running agent work often drifts away from documentation. This project turns documentation into a phase gate: every meaningful coding phase must either update the relevant docs or explicitly state why no docs changed.
+它不调用额外 AI，不把代码或 transcript 发到外部服务。hook 只是在合适的 Stop 阶段把提示词注入回主 Agent，让主 Agent 基于完整上下文判断是否需要更新文档、是否还应该继续完成任务。
 
-It is designed for:
+## 为什么需要它
+
+长时间使用编程 Agent 维护项目时，最容易落下的是文档：
+
+- 功能改了，但使用文档没改。
+- 命令、配置、API 改了，但索引没更新。
+- Agent 说“未完成 / 还需要 / 未验证”，却提前停下。
+- 文档越写越大，一篇文档塞进太多主题。
+
+这个项目把“文档维护”变成阶段性检查点：
+
+> 每个有实际工作的阶段结束前，Agent 必须更新相关文档，或明确说明为什么无需更新。
+
+## 支持的工具
+
+- Codex plugin
+- Claude Code hooks
+
+当前状态：
+
+- Codex 路径已在本机真实测试通过。
+- Claude Code 路径使用 Claude Code Stop hook 的标准配置形态，建议你在自己的 Claude Code 环境里先小范围验证。
+
+## 约束什么
+
+在编程轮次结束前，Agent 必须检查：
+
+- 本阶段是否改变了用户使用方式、使用说明、命令、API、配置、架构、部署流程、测试方式、运维流程、数据结构或重要实现细节。
+- 是否需要新增或更新文档。
+- 项目文档是否统一放在 `docs/` 目录。
+- 是否维护三级索引结构：
+  - 根目录 `AGENTS.md` 指向 `docs/index.md`
+  - `docs/index.md` 指向分类索引，例如 `docs/usage/index.md`、`docs/technical/index.md`
+  - 分类索引指向具体单主题文档
+- 当前用户请求、阶段目标、已承诺计划或整个项目是否仍有可执行的未完成事项。
+
+最终回答必须包含以下标记之一：
+
+```text
+文档审计：已更新 - <更新内容>
+文档审计：无需更新 - <原因>
+```
+
+## 一键安装
+
+从本仓库根目录运行：
+
+```bash
+python3 install.py --target all
+```
+
+只安装 Codex：
+
+```bash
+python3 install.py --target codex
+```
+
+只安装 Claude Code：
+
+```bash
+python3 install.py --target claude
+```
+
+安装脚本会修改本地 Agent 配置。想先检查安装结果，可以安装到临时 HOME：
+
+```bash
+python3 install.py --target all --home /tmp/doc-phase-guard-home --skip-codex-add
+```
+
+## Codex 安装细节
+
+安装器会：
+
+- 复制 Codex 插件到 `~/plugins/doc-phase-guard`
+- 添加或更新 `~/.agents/plugins/marketplace.json`
+- 如果本机有 `codex` 命令，执行 `codex plugin add doc-phase-guard@personal`
+
+安装后请新开一个 Codex 会话，让插件缓存生效。
+
+如果 Codex 提示信任 hook，请确认一次。Codex 会管理 hook trust，插件源码变化后可能需要重新信任。
+
+## Claude Code 安装细节
+
+默认安装到用户级 settings：
+
+```text
+~/.claude/settings.json
+```
+
+安装器会：
+
+- 复制共享 hook 到 `~/.doc-phase-guard/doc_phase_guard_hook.py`
+- 添加一个 `Stop` hook 到 Claude settings
+- 修改 settings 前自动备份
+
+安装到当前项目：
+
+```bash
+python3 install.py --target claude --claude-scope project --project-dir /path/to/project
+```
+
+Claude Code hooks 使用 settings JSON 配置。Stop hook 可以通过顶层 `decision: "block"` 和 `reason` 阻止 Agent 停止。
+
+## 测试
+
+运行基础测试：
+
+```bash
+python3 tests/test_hook.py
+```
+
+运行 CI 同等检查：
+
+```bash
+python3 -m py_compile src/doc_phase_guard_hook.py install.py tests/test_hook.py codex-plugin/scripts/doc_phase_guard_hook.py
+python3 tests/test_hook.py
+```
+
+## 仓库结构
+
+```text
+.
+├── AGENTS.md                  # 指向 docs/index.md
+├── codex-plugin/              # Codex 插件模板
+├── claude/                    # Claude Code settings 片段
+├── docs/                      # 项目文档
+├── src/doc_phase_guard_hook.py # 共享 hook 逻辑
+├── install.py                 # 一键安装器
+└── tests/test_hook.py         # hook fixture 测试
+```
+
+## 安全边界
+
+- hook 只读取最近的 transcript tail。
+- hook 不访问外部网络。
+- hook 不调用额外模型。
+- 非 Stop 事件默认放行。
+- 文档审计 block 次数有上限，降低循环风险。
+- 安装器会修改本地 Codex / Claude Code 配置，敏感环境请先阅读 `install.py`。
+
+## English
+
+`doc-phase-guard` is a Stop-hook guardrail for coding agents such as Codex and Claude Code. Before an agent ends a meaningful coding turn, the hook requires a phase documentation audit and a completion audit.
+
+It does not call another model or send transcript data to external services. The hook injects a continuation prompt back into the main agent, and the main agent decides whether documentation needs to be updated.
+
+### Why
+
+Long-running agent work often drifts away from documentation:
+
+- Features change, but usage docs do not.
+- Commands, config, APIs, or architecture change, but indexes are stale.
+- The final answer says work is unfinished or unverified, but the agent stops.
+- Documentation grows into large mixed-topic files.
+
+This project turns docs into a phase gate: every meaningful coding phase must either update the relevant docs or explicitly state why no docs changed.
+
+### Supported Tools
 
 - Codex plugins
 - Claude Code hooks
 
-The hook does not call another model. It injects a continuation prompt back into the main agent so the main agent decides whether docs need to be updated.
+Status:
 
-## Status
+- The Codex path has been tested locally.
+- Claude Code support uses the documented Stop hook shape and should be validated in your own Claude Code environment before broad rollout.
 
-Early personal-tooling release. The Codex path is tested locally. Claude Code support uses the documented Stop hook shape and should be validated in your Claude Code environment before broad rollout.
-
-## What It Enforces
+### What It Enforces
 
 Before a coding turn ends, the agent must check:
 
-- Whether the phase changed user usage, usage docs, commands, APIs, config, architecture, deployment, tests, operations, data structures, or important implementation details.
+- Whether the phase changed user usage, usage instructions, commands, APIs, config, architecture, deployment, tests, operations, data structures, or important implementation details.
 - Whether docs need to be created or updated.
 - Whether docs stay under `docs/`.
-- Whether the index structure is maintained:
-  - `AGENTS.md` points to `docs/index.md`
+- Whether the three-level index structure is maintained:
+  - root `AGENTS.md` points to `docs/index.md`
   - `docs/index.md` points to category indexes such as `docs/usage/index.md` and `docs/technical/index.md`
   - category indexes point to focused leaf docs
 - Whether the current request, phase goal, promised plan, or full project still has actionable unfinished work.
@@ -33,51 +189,37 @@ Before a coding turn ends, the agent must check:
 The final answer must include one of these markers:
 
 ```text
-文档审计：已更新 - <更新内容>
-文档审计：无需更新 - <原因>
+文档审计：已更新 - <what changed>
+文档审计：无需更新 - <why>
 ```
 
-## One-Command Install
+### Install
 
-From this repository:
+Install all supported integrations:
 
 ```bash
 python3 install.py --target all
 ```
 
-This edits local agent configuration. For review-only checks, install into a temporary home:
+Install only Codex:
+
+```bash
+python3 install.py --target codex
+```
+
+Install only Claude Code:
+
+```bash
+python3 install.py --target claude
+```
+
+For review-only checks, install into a temporary home:
 
 ```bash
 python3 install.py --target all --home /tmp/doc-phase-guard-home --skip-codex-add
 ```
 
-Targets:
-
-```bash
-python3 install.py --target codex
-python3 install.py --target claude
-python3 install.py --target all
-```
-
-Claude Code install defaults to user settings:
-
-```bash
-~/.claude/settings.json
-```
-
-To install into the current project instead:
-
-```bash
-python3 install.py --target claude --claude-scope project --project-dir /path/to/project
-```
-
-For dry runs or custom homes where you do not want to invoke the local `codex` command:
-
-```bash
-python3 install.py --target codex --home /tmp/example-home --skip-codex-add
-```
-
-## Codex Install Details
+### Codex Details
 
 The installer:
 
@@ -85,11 +227,9 @@ The installer:
 - Adds or updates `~/.agents/plugins/marketplace.json`
 - Runs `codex plugin add doc-phase-guard@personal` when the `codex` command is available
 
-After installing, start a new Codex session so the plugin cache is loaded.
+After installing, start a new Codex session so the plugin cache is loaded. If Codex asks you to trust the hook, approve it once.
 
-If Codex asks you to trust the hook after install, approve it once. Hook trust is managed by Codex and may be required when the plugin source changes.
-
-## Claude Code Install Details
+### Claude Code Details
 
 The installer:
 
@@ -97,42 +237,19 @@ The installer:
 - Adds a `Stop` hook to Claude settings
 - Backs up existing settings before editing
 
-Claude Code hooks are configured in settings JSON and `Stop` hooks can block stopping with top-level `decision: "block"` and `reason`.
-
-## Test
-
-Run the local hook tests:
+Install into a project:
 
 ```bash
-python3 tests/test_hook.py
+python3 install.py --target claude --claude-scope project --project-dir /path/to/project
 ```
 
-Run all local checks used by CI:
+### Test
 
 ```bash
 python3 -m py_compile src/doc_phase_guard_hook.py install.py tests/test_hook.py codex-plugin/scripts/doc_phase_guard_hook.py
 python3 tests/test_hook.py
 ```
 
-## Repository Layout
-
-```text
-.
-├── codex-plugin/              # Codex plugin template
-├── claude/                    # Claude Code settings fragment
-├── docs/                      # Project docs
-├── src/doc_phase_guard_hook.py
-├── install.py
-└── tests/test_hook.py
-```
-
-## Contributing
+### Contributing
 
 Keep the hook deterministic and local-first. Do not add network calls to the hook path. Changes that affect blocking behavior should include fixture coverage in `tests/test_hook.py`.
-
-## Safety
-
-- The hook reads only the recent transcript tail.
-- It does not send data to external services.
-- It fails open for non-Stop events.
-- It caps repeated documentation-audit blocks to reduce loop risk.
