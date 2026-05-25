@@ -6,6 +6,8 @@
 
 它不调用额外 AI，不把代码或 transcript 发到外部服务。hook 只是在合适的 Stop 阶段把提示词注入回主 Agent，让主 Agent 基于完整上下文判断是否需要更新文档、是否还应该继续完成任务。
 
+Codex Plan Mode 会直接跳过 Stop 审计。Plan Mode 只产出计划，不要求文档审计或完成度审计标记。
+
 ## 为什么需要它
 
 长时间使用编程 Agent 维护项目时，最容易落下的是文档：
@@ -15,9 +17,9 @@
 - Agent 说“未完成 / 还需要 / 未验证”，却提前停下。
 - 文档越写越大，一篇文档塞进太多主题。
 
-这个项目把“文档维护”变成阶段性检查点：
+这个项目把“文档维护”和“完成度判断”变成 Stop 检查点：
 
-> 每个有实际工作的阶段结束前，Agent 必须更新相关文档，或明确说明为什么无需更新。
+> 非 Plan Mode 的 Stop 前，Agent 必须明确声明完成度状态，并更新相关文档或说明为什么无需更新。
 
 ## 支持的工具
 
@@ -42,12 +44,25 @@
   - 分类索引指向具体单主题文档
 - 当前用户请求、阶段目标、已承诺计划或整个项目是否仍有可执行的未完成事项。
 
-最终回答必须包含以下标记之一：
+非 Plan Mode 的最终回答必须包含一个完成度审计标记：
+
+```text
+完成度审计：已完成所有任务
+完成度审计：需要用户交互 - <需要用户回答/选择/确认的内容>
+完成度审计：外部阻塞 - <缺少权限、外部服务、环境状态等阻塞>
+完成度审计：用户要求停止 - <用户明确暂停/停止的原因>
+```
+
+并且必须包含以下文档审计标记之一：
 
 ```text
 文档审计：已更新 - <更新内容>
 文档审计：无需更新 - <原因>
 ```
+
+hook 不再用关键词猜测“是否未完成”。模型负责判断是否已完成全部任务，hook 只检查明确的审计标记。
+
+如果缺少标记，hook 只注入一行提示：`doc-phase-guard 阻止停止，需要检查文档和完成情况。` 不会额外输出冗长的英文 warning 原因。
 
 ## 一键安装
 
@@ -143,14 +158,16 @@ python3 tests/test_hook.py
 - hook 不访问外部网络。
 - hook 不调用额外模型。
 - 非 Stop 事件默认放行。
-- 文档审计 block 次数有上限，降低循环风险。
+- Plan Mode 默认跳过，避免规划阶段被完成度审计打断。
 - 安装器会修改本地 Codex / Claude Code 配置，敏感环境请先阅读 `install.py`。
 
 ## English
 
-`doc-phase-guard` is a Stop-hook guardrail for coding agents such as Codex and Claude Code. Before an agent ends a meaningful coding turn, the hook requires a phase documentation audit and a completion audit.
+`doc-phase-guard` is a Stop-hook guardrail for coding agents such as Codex and Claude Code. Before an agent ends a non-Plan turn, the hook requires a phase documentation audit and a completion audit.
 
 It does not call another model or send transcript data to external services. The hook injects a continuation prompt back into the main agent, and the main agent decides whether documentation needs to be updated.
+
+Codex Plan Mode is skipped. Planning-only turns do not require documentation or completion audit markers.
 
 ### Why
 
@@ -161,7 +178,7 @@ Long-running agent work often drifts away from documentation:
 - The final answer says work is unfinished or unverified, but the agent stops.
 - Documentation grows into large mixed-topic files.
 
-This project turns docs into a phase gate: every meaningful coding phase must either update the relevant docs or explicitly state why no docs changed.
+This project turns docs and completion into a Stop gate: every non-Plan Stop must declare completion status and either update the relevant docs or explicitly state why no docs changed.
 
 ### Supported Tools
 
@@ -186,12 +203,25 @@ Before a coding turn ends, the agent must check:
   - category indexes point to focused leaf docs
 - Whether the current request, phase goal, promised plan, or full project still has actionable unfinished work.
 
-The final answer must include one of these markers:
+Outside Plan Mode, the final answer must include one completion audit marker:
+
+```text
+完成度审计：已完成所有任务
+完成度审计：需要用户交互 - <needed user answer/choice/confirmation>
+完成度审计：外部阻塞 - <missing permission, service, or external state>
+完成度审计：用户要求停止 - <user explicitly paused/stopped>
+```
+
+It must also include one documentation audit marker:
 
 ```text
 文档审计：已更新 - <what changed>
 文档审计：无需更新 - <why>
 ```
+
+The hook does not infer unfinished work from broad wording. The model makes the completion judgment; the hook enforces explicit audit markers.
+
+When markers are missing, the hook injects one concise prompt: `doc-phase-guard 阻止停止，需要检查文档和完成情况。` It avoids a separate verbose English warning reason.
 
 ### Install
 

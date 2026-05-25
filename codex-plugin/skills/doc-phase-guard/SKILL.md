@@ -16,8 +16,16 @@ Before a final response:
 - If a phase documentation audit is requested, update needed docs under `docs/`, keep `docs/index.md` as the root index, keep category indexes as `docs/<category>/index.md`, or explicitly state why no docs changed.
 - Continue working if there are actionable pending or in-progress items.
 - Stop only when the requested outcome is complete, the user explicitly pauses/stops, or progress is genuinely blocked by missing input or an external condition.
+- In Plan Mode, planning-only turns may stop after producing the requested plan.
 
-When required by the hook, include one of these final markers:
+When required by the hook outside Plan Mode, include one completion marker:
+
+- `完成度审计：已完成所有任务`
+- `完成度审计：需要用户交互 - ...`
+- `完成度审计：外部阻塞 - ...`
+- `完成度审计：用户要求停止 - ...`
+
+Also include one documentation marker:
 
 - `文档审计：已更新 - ...`
 - `文档审计：无需更新 - ...`

@@ -13,100 +13,16 @@ from typing import Any
 
 MAX_TRANSCRIPT_BYTES = 600_000
 MAX_RECENT_CHARS = 120_000
-MAX_DOC_AUDIT_BLOCKS = int(os.environ.get("DOC_PHASE_GUARD_MAX_BLOCKS", "2"))
 
-DOC_AUDIT_PROMPT_MARKER = "阶段性文档审计和完成度审计"
 DOC_AUDIT_DONE_RE = re.compile(r"文档审计\s*[:：]\s*(?:已更新|无需更新)\s*[-:：]")
-
-UNFINISHED_STATUS_RE = re.compile(
-    r'"status"\s*:\s*"(?:pending|in_progress)"|'
-    r"\bstatus[=:]\s*(?:pending|in_progress)\b|"
-    r"\[(?:\s|x|-)*\]\s+.*\b(?:pending|in_progress)\b",
-    re.IGNORECASE,
+COMPLETION_AUDIT_DONE_RE = re.compile(
+    r"完成度审计\s*[:：]\s*已完成所有任务(?:\s|[。.!！?？]|$)"
+)
+COMPLETION_AUDIT_STOP_RE = re.compile(
+    r"完成度审计\s*[:：]\s*(?:需要用户交互|外部阻塞|用户要求停止)\s*[-:：]\s*\S"
 )
 
-FINAL_UNFINISHED_RE = re.compile(
-    r"\b("
-    r"not (?:done|complete|finished)|"
-    r"unfinished|"
-    r"incomplete|"
-    r"still need(?:s)?|"
-    r"remaining|"
-    r"pending|"
-    r"todo|"
-    r"blocked|"
-    r"could not|"
-    r"was not able|"
-    r"unable to|"
-    r"did not (?:run|finish|complete)|"
-    r"need(?:s)? (?:to )?(?:run|verify|test|fix|implement)"
-    r")\b",
-    re.IGNORECASE,
-)
-
-CHINESE_UNFINISHED_RE = re.compile(
-    r"(还没有|尚未|未完成|没完成|没有完成|待完成|仍需|还需要|无法|不能|未能|没有运行|未验证|待验证)"
-)
-
-FINAL_BLOCKED_RE = re.compile(
-    r"\b("
-    r"blocked|"
-    r"cannot continue|"
-    r"can't continue|"
-    r"need(?:s)? (?:user|external|permission|approval|input)|"
-    r"requires? (?:user|external|permission|approval|input)|"
-    r"missing (?:input|permission|dependency)|"
-    r"sandbox|permission|approval"
-    r")\b",
-    re.IGNORECASE,
-)
-
-CHINESE_BLOCKED_RE = re.compile(
-    r"(阻塞|无法继续|不能继续|需要用户|需要外部|需要权限|需要批准|缺少输入|缺少权限|沙箱|权限)"
-)
-
-DOC_AUDIT_PROMPT = """在最终回答前，先执行一次阶段性文档审计和完成度审计。
-
-请基于本轮实际工作、文件变更、用户最新请求和当前计划判断：
-
-1. 文档审计
-- 检查本阶段是否改变了用户使用方式、使用说明、命令、API、配置、架构、部署流程、测试方式、运维流程、数据结构或重要实现细节。
-- 如果需要，更新或新增项目文档。
-- 每篇文档只写一个主题，避免把多个主题塞进同一篇文档。
-- 项目文档统一放在 `docs/` 目录。
-- 保持三级索引结构：
-  - `AGENTS.md` 指向根文档索引 `docs/index.md`；
-  - `docs/index.md` 指向分类索引，例如 `docs/usage/index.md`、`docs/technical/index.md`；
-  - 分类索引指向具体文档。
-- 新增、移动、删除或重命名文档后，必须同步更新相关索引。
-- 如果无需更新文档，最终回答中必须明确写出：`文档审计：无需更新 - <原因>`。
-- 如果已更新文档，最终回答中必须明确写出：`文档审计：已更新 - <更新内容>`。
-
-2. 完成度审计
-- 检查当前用户请求、当前阶段目标和你已经承诺的计划是否完成。
-- 如果用户明确要求完成整个项目，则检查整个项目是否仍有可继续推进的未完成事项。
-- 如果整个项目或当前任务还没有完成，请继续完成，不要最终结束。
-- 如果还有可执行的实现、修复、验证、测试或文档维护工作，请继续完成，不要最终结束。
-- 只有在当前请求/阶段目标已完成，或确实被缺少用户输入、权限、外部环境等原因阻塞时，才允许最终回答。
-
-如果需要继续，请直接继续执行下一步，不要只说明还需要做什么。"""
-
-DOC_AUDIT_RETRY_PROMPT = """阶段性文档审计和完成度审计标记缺失。
-
-在最终回答前，请完成文档审计和完成度审计，并在最终回答中明确包含以下两种标记之一：
-
-- `文档审计：已更新 - <更新内容>`
-- `文档审计：无需更新 - <原因>`
-
-如果当前用户请求、当前阶段目标、已承诺计划、整个项目或当前任务还没有完成，请继续完成，不要最终结束。"""
-
-KEEP_WORKING_PROMPT = (
-    "Keep working. Before ending the turn, inspect the current task state, update the plan, "
-    "finish any pending or in-progress items that are still actionable, run focused "
-    "verification when feasible, and only stop when the task is complete or genuinely "
-    "blocked. If blocked, state the exact blocker and what user input or external change is "
-    "required."
-)
+AUDIT_GATE_PROMPT = "doc-phase-guard 阻止停止，需要检查文档和完成情况。"
 
 
 def load_stdin() -> dict[str, Any]:
@@ -234,118 +150,84 @@ def recent_assistant_text(event: dict[str, Any], turn_tail: str) -> str:
     return turn_tail[-20_000:]
 
 
-def latest_structured_plan_unfinished(transcript_tail: str) -> bool | None:
-    latest: bool | None = None
+def latest_collaboration_mode(transcript_tail: str) -> str:
+    latest = ""
     for line in transcript_tail.splitlines():
         try:
             item = json.loads(line)
         except json.JSONDecodeError:
             continue
-        state = structured_plan_unfinished(item)
-        if state is not None:
-            latest = state
+        mode = extract_collaboration_mode(item)
+        if mode:
+            latest = mode
     return latest
 
 
-def structured_plan_unfinished(value: Any) -> bool | None:
+def extract_collaboration_mode(value: Any) -> str:
     if isinstance(value, dict):
-        if value.get("type") == "todo_list" and isinstance(value.get("items"), list):
-            return any(todo_item_unfinished(item) for item in value["items"])
+        direct = value.get("collaboration_mode") or value.get("collaborationMode")
+        mode = collaboration_mode_value(direct)
+        if mode:
+            return mode
+        if value.get("type") == "turn_context":
+            mode = collaboration_mode_value(value.get("payload"))
+            if mode:
+                return mode
         payload = value.get("payload")
         if isinstance(payload, dict):
-            item = payload.get("item")
-            if isinstance(item, dict) and item.get("type") == "todo_list":
-                items = item.get("items")
-                if isinstance(items, list):
-                    return any(todo_item_unfinished(entry) for entry in items)
-            plan = payload.get("plan")
-            if isinstance(plan, list):
-                return any(plan_item_unfinished(entry) for entry in plan)
+            mode = collaboration_mode_value(payload.get("collaboration_mode") or payload.get("collaborationMode"))
+            if mode:
+                return mode
         for child in value.values():
-            state = structured_plan_unfinished(child)
-            if state is not None:
-                return state
+            mode = extract_collaboration_mode(child)
+            if mode:
+                return mode
     elif isinstance(value, list):
         for child in value:
-            state = structured_plan_unfinished(child)
-            if state is not None:
-                return state
-    return None
+            mode = extract_collaboration_mode(child)
+            if mode:
+                return mode
+    return ""
 
 
-def todo_item_unfinished(value: Any) -> bool:
-    return isinstance(value, dict) and value.get("completed") is False
-
-
-def plan_item_unfinished(value: Any) -> bool:
-    if not isinstance(value, dict):
-        return False
-    return str(value.get("status") or "").lower() in {"pending", "in_progress"}
-
-
-def has_active_plan(transcript_tail: str) -> bool:
-    structured = latest_structured_plan_unfinished(transcript_tail)
-    if structured is not None:
-        return structured
-    return bool(UNFINISHED_STATUS_RE.search(transcript_tail[-80_000:]))
-
-
-def contains_task_activity(value: Any) -> bool:
+def collaboration_mode_value(value: Any) -> str:
+    if isinstance(value, str):
+        return value.strip().lower()
     if isinstance(value, dict):
-        item_type = value.get("type")
-        if item_type in {"function_call", "function_call_output", "todo_list", "tool_use"}:
-            return True
-        if "call_id" in value or "tool_call_id" in value or "tool_name" in value:
-            return True
-        payload = value.get("payload")
-        if isinstance(payload, dict):
-            payload_type = payload.get("type")
-            if payload_type in {"function_call", "function_call_output", "todo_list", "tool_use"}:
-                return True
-            if isinstance(payload.get("plan"), list):
-                return True
-            item = payload.get("item")
-            if isinstance(item, dict) and item.get("type") == "todo_list":
-                return True
-        return any(contains_task_activity(child) for child in value.values())
-    if isinstance(value, list):
-        return any(contains_task_activity(child) for child in value)
-    return False
+        mode = value.get("mode") or value.get("name")
+        if isinstance(mode, str):
+            return mode.strip().lower()
+    return ""
 
 
-def has_task_activity(transcript_tail: str) -> bool:
-    for line in transcript_tail.splitlines():
-        try:
-            item = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if contains_task_activity(item):
-            return True
-    return False
+def event_collaboration_mode(event: dict[str, Any]) -> str:
+    for key in ("collaboration_mode", "collaborationMode", "mode"):
+        mode = collaboration_mode_value(event.get(key))
+        if mode:
+            return mode
+    return ""
+
+
+def is_plan_mode(event: dict[str, Any], transcript_tail: str) -> bool:
+    return (event_collaboration_mode(event) or latest_collaboration_mode(transcript_tail)) == "plan"
 
 
 def final_has_doc_audit(final_text: str) -> bool:
     return bool(DOC_AUDIT_DONE_RE.search(final_text))
 
 
-def final_mentions_unfinished(final_text: str) -> bool:
-    return bool(FINAL_UNFINISHED_RE.search(final_text) or CHINESE_UNFINISHED_RE.search(final_text))
-
-
-def final_mentions_blocked(final_text: str) -> bool:
-    return bool(FINAL_BLOCKED_RE.search(final_text) or CHINESE_BLOCKED_RE.search(final_text))
-
-
-def doc_audit_prompt_count(transcript_tail: str) -> int:
-    return transcript_tail.count(DOC_AUDIT_PROMPT_MARKER)
+def final_has_completion_audit(final_text: str) -> bool:
+    return bool(
+        COMPLETION_AUDIT_DONE_RE.search(final_text) or COMPLETION_AUDIT_STOP_RE.search(final_text)
+    )
 
 
 def allow_response() -> dict[str, Any]:
     return {"suppressOutput": True}
 
 
-def block_response(reason: str, prompt: str) -> dict[str, Any]:
-    return {"decision": "block", "reason": prompt, "systemMessage": reason}
+def block_response(prompt: str) -> dict[str, Any]:
+    return {"decision": "block", "reason": prompt}
 
 
 def main() -> int:
@@ -362,30 +244,19 @@ def main() -> int:
         return 0
 
     transcript_tail = read_tail(event.get("transcript_path") or event.get("transcriptPath"))
+    if is_plan_mode(event, transcript_tail):
+        print(json.dumps(allow_response(), ensure_ascii=False))
+        return 0
+
     turn_tail = current_turn_tail(transcript_tail)
     latest_final = latest_assistant_text(event, turn_tail)
-    final_text = recent_assistant_text(event, turn_tail)
 
-    if latest_final and has_task_activity(turn_tail) and not final_has_doc_audit(latest_final):
-        prompt_count = doc_audit_prompt_count(turn_tail)
-        if prompt_count < MAX_DOC_AUDIT_BLOCKS:
-            prompt = DOC_AUDIT_PROMPT if prompt_count == 0 else DOC_AUDIT_RETRY_PROMPT
-            print(
-                json.dumps(
-                    block_response("the final response is missing a documentation audit marker", prompt),
-                    ensure_ascii=False,
-                )
-            )
-            return 0
-
-    blocked_final = final_mentions_blocked(final_text)
-    reasons: list[str] = []
-    if has_active_plan(turn_tail) and not blocked_final:
-        reasons.append("the task plan still contains pending or in_progress items")
-    if final_mentions_unfinished(final_text) and not blocked_final:
-        reasons.append("the final response says work is still unfinished, unverified, or blocked")
-    if reasons:
-        print(json.dumps(block_response("; ".join(reasons), KEEP_WORKING_PROMPT), ensure_ascii=False))
+    missing_marker = bool(
+        latest_final
+        and (not final_has_doc_audit(latest_final) or not final_has_completion_audit(latest_final))
+    )
+    if missing_marker:
+        print(json.dumps(block_response(AUDIT_GATE_PROMPT), ensure_ascii=False))
         return 0
 
     print(json.dumps(allow_response(), ensure_ascii=False))
