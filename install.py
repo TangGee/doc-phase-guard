@@ -14,6 +14,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parent
 PLUGIN_NAME = "doc-phase-guard"
+COPY_IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc")
 
 
 def load_json(path: Path, default: dict[str, Any]) -> dict[str, Any]:
@@ -44,7 +45,7 @@ def copy_codex_plugin(home: Path) -> Path:
     target = home / "plugins" / PLUGIN_NAME
     if target.exists():
         shutil.rmtree(target)
-    shutil.copytree(ROOT / "codex-plugin", target)
+    shutil.copytree(ROOT / "codex-plugin", target, ignore=COPY_IGNORE)
     lib = target / "lib"
     lib.mkdir(parents=True, exist_ok=True)
     shutil.copy2(ROOT / "src" / "doc_phase_guard_hook.py", lib / "doc_phase_guard_hook.py")
@@ -102,6 +103,12 @@ def claude_settings_path(scope: str, project_dir: Path, home: Path) -> Path:
     return home / ".claude" / "settings.json"
 
 
+def claude_skills_dir(scope: str, project_dir: Path, home: Path) -> Path:
+    if scope == "user":
+        return home / ".claude" / "skills"
+    return project_dir / ".claude" / "skills"
+
+
 def merge_stop_hook(settings: dict[str, Any], command: str) -> dict[str, Any]:
     hooks = settings.setdefault("hooks", {})
     if not isinstance(hooks, dict):
@@ -134,9 +141,15 @@ def install_claude(home: Path, scope: str, project_dir: Path) -> None:
     settings_path = claude_settings_path(scope, project_dir, home)
     settings = load_json(settings_path, {})
     backup(settings_path)
-    command = f"python3 {runtime}"
+    command = f"DOC_PHASE_GUARD_ENABLE_SESSION_GOAL=1 python3 {runtime}"
     write_json(settings_path, merge_stop_hook(settings, command))
     print(f"Installed Claude Code hook in: {settings_path}")
+
+    skill_target = claude_skills_dir(scope, project_dir, home) / PLUGIN_NAME
+    if skill_target.exists():
+        shutil.rmtree(skill_target)
+    shutil.copytree(ROOT / "claude" / "skills" / PLUGIN_NAME, skill_target, ignore=COPY_IGNORE)
+    print(f"Installed Claude Code skill in: {skill_target}")
 
 
 def parse_args() -> argparse.Namespace:

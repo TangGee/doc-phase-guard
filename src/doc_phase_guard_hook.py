@@ -7,63 +7,35 @@ import json
 import os
 import re
 import sys
+import hashlib
 from pathlib import Path
 from typing import Any
 
 
 MAX_TRANSCRIPT_BYTES = 600_000
 MAX_RECENT_CHARS = 120_000
-MAX_DOC_AUDIT_BLOCKS = int(os.environ.get("DOC_PHASE_GUARD_MAX_BLOCKS", "2"))
+MAX_GOAL_CHARS = int(os.environ.get("DOC_PHASE_GUARD_MAX_GOAL_CHARS", "2000"))
+GLOBAL_GOAL_FILE = os.environ.get("DOC_PHASE_GUARD_GLOBAL_GOAL_FILE", "AGENT_GOAL.md")
+STATE_DIR = Path(os.environ.get("DOC_PHASE_GUARD_STATE_DIR", "~/.doc-phase-guard/session-goals")).expanduser()
+ENABLE_SESSION_GOAL = os.environ.get("DOC_PHASE_GUARD_ENABLE_SESSION_GOAL", "").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
 
 DOC_AUDIT_PROMPT_MARKER = "阶段性文档审计和完成度审计"
 DOC_AUDIT_DONE_RE = re.compile(r"文档审计\s*[:：]\s*(?:已更新|无需更新)\s*[-:：]")
-
-UNFINISHED_STATUS_RE = re.compile(
-    r'"status"\s*:\s*"(?:pending|in_progress)"|'
-    r"\bstatus[=:]\s*(?:pending|in_progress)\b|"
-    r"\[(?:\s|x|-)*\]\s+.*\b(?:pending|in_progress)\b",
-    re.IGNORECASE,
+COMPLETION_AUDIT_DONE_RE = re.compile(
+    r"完成度审计\s*[:：]\s*已完成所有任务(?:\s|[。.!！?？]|$)"
 )
-
-FINAL_UNFINISHED_RE = re.compile(
-    r"\b("
-    r"not (?:done|complete|finished)|"
-    r"unfinished|"
-    r"incomplete|"
-    r"still need(?:s)?|"
-    r"remaining|"
-    r"pending|"
-    r"todo|"
-    r"blocked|"
-    r"could not|"
-    r"was not able|"
-    r"unable to|"
-    r"did not (?:run|finish|complete)|"
-    r"need(?:s)? (?:to )?(?:run|verify|test|fix|implement)"
-    r")\b",
-    re.IGNORECASE,
+COMPLETION_AUDIT_STOP_RE = re.compile(
+    r"完成度审计\s*[:：]\s*(?:需要用户交互|外部阻塞|用户要求停止)\s*[-:：]\s*\S"
 )
-
-CHINESE_UNFINISHED_RE = re.compile(
-    r"(还没有|尚未|未完成|没完成|没有完成|待完成|仍需|还需要|无法|不能|未能|没有运行|未验证|待验证)"
-)
-
-FINAL_BLOCKED_RE = re.compile(
-    r"\b("
-    r"blocked|"
-    r"cannot continue|"
-    r"can't continue|"
-    r"need(?:s)? (?:user|external|permission|approval|input)|"
-    r"requires? (?:user|external|permission|approval|input)|"
-    r"missing (?:input|permission|dependency)|"
-    r"sandbox|permission|approval"
-    r")\b",
-    re.IGNORECASE,
-)
-
-CHINESE_BLOCKED_RE = re.compile(
-    r"(阻塞|无法继续|不能继续|需要用户|需要外部|需要权限|需要批准|缺少输入|缺少权限|沙箱|权限)"
-)
+COMMAND_GOAL_RE = re.compile(r"^\s*/doc-phase-guard(?:\s+(.*))?\s*$", re.DOTALL)
+COMMAND_CLEAR_RE = re.compile(r"^\s*/doc-phase-guard\s+clear\s*$", re.IGNORECASE)
+COMMAND_MARKER_RE = re.compile(r"^\s*DOC_PHASE_GUARD_SESSION_GOAL\s*:\s*(.*?)\s*$", re.MULTILINE)
+PROPOSED_PLAN_RE = re.compile(r"^\s*<proposed_plan>\s*.*?\s*</proposed_plan>\s*$", re.DOTALL)
 
 DOC_AUDIT_PROMPT = """在最终回答前，先执行一次阶段性文档审计和完成度审计。
 
@@ -83,30 +55,48 @@ DOC_AUDIT_PROMPT = """在最终回答前，先执行一次阶段性文档审计�
 - 如果已更新文档，最终回答中必须明确写出：`文档审计：已更新 - <更新内容>`。
 
 2. 完成度审计
-- 检查当前用户请求、当前阶段目标和你已经承诺的计划是否完成。
-- 如果用户明确要求完成整个项目，则检查整个项目是否仍有可继续推进的未完成事项。
-- 如果整个项目或当前任务还没有完成，请继续完成，不要最终结束。
+- 检查最近对话目标、当前阶段目标、已承诺计划和整体目标是否完成。
+- 如果上方存在 `<doc_phase_guard_current_goal>`，其中的内容就是必须完成的整体目标。
+- 只有最近对话目标和整体目标都完成，才允许最终回答 `完成度审计：已完成所有任务`。
+- 如果最近对话目标已完成但整体目标还没有完成，请继续推进整体目标，不要最终结束。
+- 如果整体目标、整个项目或当前任务还没有完成，请继续完成，不要最终结束。
 - 如果还有可执行的实现、修复、验证、测试或文档维护工作，请继续完成，不要最终结束。
-- 只有在当前请求/阶段目标已完成，或确实被缺少用户输入、权限、外部环境等原因阻塞时，才允许最终回答。
+- 如果存在多个可行的后续推进方向，且不需要用户提供专属信息、业务偏好、授权或风险确认，请自主选择一个合理方向继续执行，不要要求用户选择方向。
+- 只有在最近对话目标和整体目标均已完成，或确实被缺少用户输入、权限、外部环境等原因阻塞时，才允许最终回答。
+- 最终回答中必须明确写出以下完成度审计标记之一：
+  - `完成度审计：已完成所有任务`
+  - `完成度审计：需要用户交互 - <必须由用户回答/选择/确认且模型无法自主决定的内容>`
+  - `完成度审计：外部阻塞 - <缺少权限、外部服务、环境状态等阻塞>`
+  - `完成度审计：用户要求停止 - <用户明确暂停/停止的原因>`
 
 如果需要继续，请直接继续执行下一步，不要只说明还需要做什么。"""
 
 DOC_AUDIT_RETRY_PROMPT = """阶段性文档审计和完成度审计标记缺失。
 
-在最终回答前，请完成文档审计和完成度审计，并在最终回答中明确包含以下两种标记之一：
+在最终回答前，请完成文档审计和完成度审计，并在最终回答中同时包含以下两类标记：
+
+1. 一个完成度审计标记：
+
+- `完成度审计：已完成所有任务`
+- `完成度审计：需要用户交互 - <必须由用户回答/选择/确认且模型无法自主决定的内容>`
+- `完成度审计：外部阻塞 - <缺少权限、外部服务、环境状态等阻塞>`
+- `完成度审计：用户要求停止 - <用户明确暂停/停止的原因>`
+
+2. 一个文档审计标记：
 
 - `文档审计：已更新 - <更新内容>`
 - `文档审计：无需更新 - <原因>`
 
-如果当前用户请求、当前阶段目标、已承诺计划、整个项目或当前任务还没有完成，请继续完成，不要最终结束。"""
+如果最近对话目标、当前阶段目标、已承诺计划、整体目标、整个项目或当前任务还没有完成，请继续完成，不要最终结束。
+如果存在多个可行的后续推进方向，且不需要用户提供专属信息、业务偏好、授权或风险确认，请自主选择一个合理方向继续执行，不要要求用户选择方向。
+只有最近对话目标和整体目标都完成，才允许最终回答 `完成度审计：已完成所有任务`。"""
 
-KEEP_WORKING_PROMPT = (
-    "Keep working. Before ending the turn, inspect the current task state, update the plan, "
-    "finish any pending or in-progress items that are still actionable, run focused "
-    "verification when feasible, and only stop when the task is complete or genuinely "
-    "blocked. If blocked, state the exact blocker and what user input or external change is "
-    "required."
-)
+
+def truncate_text(text: str, max_chars: int = MAX_GOAL_CHARS) -> str:
+    normalized = text.strip()
+    if len(normalized) <= max_chars:
+        return normalized
+    return normalized[:max_chars].rstrip() + "\n...[目标内容已截断]"
 
 
 def load_stdin() -> dict[str, Any]:
@@ -133,6 +123,115 @@ def read_tail(path: str | None) -> str:
     except OSError:
         return ""
     return data.decode("utf-8", errors="replace")[-MAX_RECENT_CHARS:]
+
+
+def safe_state_name(value: str) -> str:
+    digest = hashlib.sha256(value.encode("utf-8", errors="replace")).hexdigest()
+    return f"{digest}.json"
+
+
+def session_id_from_item(value: Any) -> str:
+    if not isinstance(value, dict):
+        return ""
+    if value.get("type") == "session_meta":
+        payload = value.get("payload")
+        if isinstance(payload, dict) and isinstance(payload.get("id"), str):
+            return payload["id"].strip()
+    payload = value.get("payload")
+    if isinstance(payload, dict):
+        session_id = payload.get("session_id") or payload.get("sessionId")
+        if isinstance(session_id, str):
+            return session_id.strip()
+    for key in ("session_id", "sessionId", "thread_id", "threadId"):
+        if isinstance(value.get(key), str):
+            return value[key].strip()
+    return ""
+
+
+def cwd_from_item(value: Any) -> str:
+    if not isinstance(value, dict):
+        return ""
+    if value.get("type") == "session_meta":
+        payload = value.get("payload")
+        if isinstance(payload, dict) and isinstance(payload.get("cwd"), str):
+            return payload["cwd"].strip()
+    payload = value.get("payload")
+    if isinstance(payload, dict):
+        cwd = payload.get("cwd") or payload.get("workspace") or payload.get("workspace_root")
+        if isinstance(cwd, str):
+            return cwd.strip()
+    for key in ("cwd", "workspace", "workspace_root", "workspaceRoot"):
+        if isinstance(value.get(key), str):
+            return value[key].strip()
+    return ""
+
+
+def session_key(event: dict[str, Any], transcript_tail: str) -> str:
+    for key in ("session_id", "sessionId", "thread_id", "threadId"):
+        value = event.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    for line in transcript_tail.splitlines():
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        found = session_id_from_item(item)
+        if found:
+            return found
+    transcript_path = str(event.get("transcript_path") or event.get("transcriptPath") or "").strip()
+    return transcript_path or "unknown-session"
+
+
+def transcript_cwd(transcript_tail: str) -> str:
+    latest = ""
+    for line in transcript_tail.splitlines():
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        cwd = cwd_from_item(item)
+        if cwd:
+            latest = cwd
+    return latest
+
+
+def session_goal_path(session_key_value: str) -> Path:
+    return STATE_DIR / safe_state_name(session_key_value)
+
+
+def load_session_goal(session_key_value: str) -> str:
+    try:
+        with session_goal_path(session_key_value).open("r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, json.JSONDecodeError):
+        return ""
+    if isinstance(data, dict) and isinstance(data.get("goal"), str):
+        return data["goal"].strip()
+    return ""
+
+
+def save_session_goal(session_key_value: str, goal: str) -> None:
+    clean_goal = goal.strip()
+    if not clean_goal:
+        clear_session_goal(session_key_value)
+        return
+    try:
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        with session_goal_path(session_key_value).open("w", encoding="utf-8") as handle:
+            json.dump({"goal": clean_goal}, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+    except OSError:
+        return
+
+
+def clear_session_goal(session_key_value: str) -> None:
+    try:
+        session_goal_path(session_key_value).unlink()
+    except FileNotFoundError:
+        return
+    except OSError:
+        return
 
 
 def collect_text(value: Any) -> str:
@@ -186,6 +285,45 @@ def extract_real_user_text(value: Any) -> str:
     return text
 
 
+def real_user_text_chunks(transcript_tail: str) -> list[str]:
+    user_chunks: list[str] = []
+    for line in transcript_tail.splitlines():
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        text = extract_real_user_text(item)
+        if text:
+            user_chunks.append(text)
+    return user_chunks
+
+
+def command_goal_from_text(text: str) -> str | None:
+    marker_goals = [goal.strip() for goal in COMMAND_MARKER_RE.findall(text)]
+    for goal in reversed(marker_goals):
+        if not goal or goal == "$ARGUMENTS":
+            continue
+        return "" if goal.lower() == "clear" else goal
+    if COMMAND_CLEAR_RE.match(text):
+        return ""
+    match = COMMAND_GOAL_RE.match(text)
+    if not match:
+        return None
+    goal = (match.group(1) or "").strip()
+    if not goal:
+        return None
+    return goal if goal.lower() != "clear" else ""
+
+
+def latest_command_goal(transcript_tail: str) -> str | None:
+    latest: str | None = None
+    for text in real_user_text_chunks(transcript_tail):
+        parsed = command_goal_from_text(text)
+        if parsed is not None:
+            latest = parsed
+    return latest
+
+
 def assistant_text_chunks(transcript_tail: str) -> list[str]:
     assistant_chunks: list[str] = []
     for line in transcript_tail.splitlines():
@@ -214,6 +352,68 @@ def current_turn_tail(transcript_tail: str) -> str:
     return "\n".join(lines[latest_user_idx:])
 
 
+def workspace_root(event: dict[str, Any], transcript_tail: str) -> Path:
+    for key in ("cwd", "workspace", "workspace_root", "workspaceRoot"):
+        value = event.get(key)
+        if isinstance(value, str) and value.strip():
+            return Path(value).expanduser()
+    cwd = transcript_cwd(transcript_tail)
+    if cwd:
+        return Path(cwd).expanduser()
+    return Path.cwd()
+
+
+def read_global_goal(event: dict[str, Any], transcript_tail: str) -> str:
+    configured = Path(GLOBAL_GOAL_FILE).expanduser()
+    goal_path = configured if configured.is_absolute() else workspace_root(event, transcript_tail) / configured
+    try:
+        if goal_path.is_file():
+            return goal_path.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+    return ""
+
+
+def explicit_goal(
+    event: dict[str, Any], session_key_value: str, transcript_tail: str, turn_tail: str
+) -> tuple[str, str]:
+    if not ENABLE_SESSION_GOAL:
+        global_goal = read_global_goal(event, transcript_tail)
+        if global_goal:
+            return ("overall-goal", global_goal)
+        return ("", "")
+
+    command_goal = latest_command_goal(turn_tail)
+    if command_goal is not None:
+        if command_goal:
+            save_session_goal(session_key_value, command_goal)
+            return ("session-goal", command_goal)
+        clear_session_goal(session_key_value)
+    stored_goal = load_session_goal(session_key_value)
+    if stored_goal:
+        return ("session-goal", stored_goal)
+    global_goal = read_global_goal(event, transcript_tail)
+    if global_goal:
+        return ("overall-goal", global_goal)
+    return ("", "")
+
+
+def goal_block(source: str, goal: str) -> str:
+    if not goal:
+        return ""
+    return (
+        "最终目标提醒：\n"
+        f'<doc_phase_guard_current_goal source="{source}">\n'
+        f"{truncate_text(goal)}\n"
+        "</doc_phase_guard_current_goal>\n\n"
+    )
+
+
+def prompt_with_goal(prompt: str, source: str, goal: str) -> str:
+    block = goal_block(source, goal)
+    return block + prompt if block else prompt
+
+
 def latest_assistant_text(event: dict[str, Any], turn_tail: str) -> str:
     direct = str(event.get("last_assistant_message") or "").strip()
     if direct:
@@ -234,106 +434,84 @@ def recent_assistant_text(event: dict[str, Any], turn_tail: str) -> str:
     return turn_tail[-20_000:]
 
 
-def latest_structured_plan_unfinished(transcript_tail: str) -> bool | None:
-    latest: bool | None = None
+def latest_collaboration_mode(transcript_tail: str) -> str:
+    latest = ""
     for line in transcript_tail.splitlines():
         try:
             item = json.loads(line)
         except json.JSONDecodeError:
             continue
-        state = structured_plan_unfinished(item)
-        if state is not None:
-            latest = state
+        mode = extract_collaboration_mode(item)
+        if mode:
+            latest = mode
     return latest
 
 
-def structured_plan_unfinished(value: Any) -> bool | None:
+def extract_collaboration_mode(value: Any) -> str:
     if isinstance(value, dict):
-        if value.get("type") == "todo_list" and isinstance(value.get("items"), list):
-            return any(todo_item_unfinished(item) for item in value["items"])
+        direct = value.get("collaboration_mode") or value.get("collaborationMode")
+        mode = collaboration_mode_value(direct)
+        if mode:
+            return mode
+        if value.get("type") == "turn_context":
+            mode = collaboration_mode_value(value.get("payload"))
+            if mode:
+                return mode
         payload = value.get("payload")
         if isinstance(payload, dict):
-            item = payload.get("item")
-            if isinstance(item, dict) and item.get("type") == "todo_list":
-                items = item.get("items")
-                if isinstance(items, list):
-                    return any(todo_item_unfinished(entry) for entry in items)
-            plan = payload.get("plan")
-            if isinstance(plan, list):
-                return any(plan_item_unfinished(entry) for entry in plan)
+            mode = collaboration_mode_value(payload.get("collaboration_mode") or payload.get("collaborationMode"))
+            if mode:
+                return mode
         for child in value.values():
-            state = structured_plan_unfinished(child)
-            if state is not None:
-                return state
+            mode = extract_collaboration_mode(child)
+            if mode:
+                return mode
     elif isinstance(value, list):
         for child in value:
-            state = structured_plan_unfinished(child)
-            if state is not None:
-                return state
-    return None
+            mode = extract_collaboration_mode(child)
+            if mode:
+                return mode
+    return ""
 
 
-def todo_item_unfinished(value: Any) -> bool:
-    return isinstance(value, dict) and value.get("completed") is False
-
-
-def plan_item_unfinished(value: Any) -> bool:
-    if not isinstance(value, dict):
-        return False
-    return str(value.get("status") or "").lower() in {"pending", "in_progress"}
-
-
-def has_active_plan(transcript_tail: str) -> bool:
-    structured = latest_structured_plan_unfinished(transcript_tail)
-    if structured is not None:
-        return structured
-    return bool(UNFINISHED_STATUS_RE.search(transcript_tail[-80_000:]))
-
-
-def contains_task_activity(value: Any) -> bool:
+def collaboration_mode_value(value: Any) -> str:
+    if isinstance(value, str):
+        return value.strip().lower()
     if isinstance(value, dict):
-        item_type = value.get("type")
-        if item_type in {"function_call", "function_call_output", "todo_list", "tool_use"}:
-            return True
-        if "call_id" in value or "tool_call_id" in value or "tool_name" in value:
-            return True
-        payload = value.get("payload")
-        if isinstance(payload, dict):
-            payload_type = payload.get("type")
-            if payload_type in {"function_call", "function_call_output", "todo_list", "tool_use"}:
-                return True
-            if isinstance(payload.get("plan"), list):
-                return True
-            item = payload.get("item")
-            if isinstance(item, dict) and item.get("type") == "todo_list":
-                return True
-        return any(contains_task_activity(child) for child in value.values())
-    if isinstance(value, list):
-        return any(contains_task_activity(child) for child in value)
-    return False
+        mode = value.get("mode") or value.get("name")
+        if isinstance(mode, str):
+            return mode.strip().lower()
+    return ""
 
 
-def has_task_activity(transcript_tail: str) -> bool:
-    for line in transcript_tail.splitlines():
-        try:
-            item = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if contains_task_activity(item):
-            return True
-    return False
+def event_collaboration_mode(event: dict[str, Any]) -> str:
+    for key in ("collaboration_mode", "collaborationMode", "mode"):
+        mode = collaboration_mode_value(event.get(key))
+        if mode:
+            return mode
+    return ""
+
+
+def is_plan_mode(event: dict[str, Any], transcript_tail: str) -> bool:
+    return (event_collaboration_mode(event) or latest_collaboration_mode(transcript_tail)) == "plan"
 
 
 def final_has_doc_audit(final_text: str) -> bool:
     return bool(DOC_AUDIT_DONE_RE.search(final_text))
 
 
-def final_mentions_unfinished(final_text: str) -> bool:
-    return bool(FINAL_UNFINISHED_RE.search(final_text) or CHINESE_UNFINISHED_RE.search(final_text))
+def final_has_completion_audit(final_text: str) -> bool:
+    return bool(
+        COMPLETION_AUDIT_DONE_RE.search(final_text) or COMPLETION_AUDIT_STOP_RE.search(final_text)
+    )
 
 
-def final_mentions_blocked(final_text: str) -> bool:
-    return bool(FINAL_BLOCKED_RE.search(final_text) or CHINESE_BLOCKED_RE.search(final_text))
+def final_is_complete(final_text: str) -> bool:
+    return bool(COMPLETION_AUDIT_DONE_RE.search(final_text))
+
+
+def final_is_proposed_plan(final_text: str) -> bool:
+    return bool(PROPOSED_PLAN_RE.match(final_text))
 
 
 def doc_audit_prompt_count(transcript_tail: str) -> int:
@@ -344,8 +522,8 @@ def allow_response() -> dict[str, Any]:
     return {"suppressOutput": True}
 
 
-def block_response(reason: str, prompt: str) -> dict[str, Any]:
-    return {"decision": "block", "reason": prompt, "systemMessage": reason}
+def block_response(prompt: str) -> dict[str, Any]:
+    return {"decision": "block", "reason": prompt}
 
 
 def main() -> int:
@@ -362,30 +540,33 @@ def main() -> int:
         return 0
 
     transcript_tail = read_tail(event.get("transcript_path") or event.get("transcriptPath"))
+    if is_plan_mode(event, transcript_tail):
+        print(json.dumps(allow_response(), ensure_ascii=False))
+        return 0
+
+    current_session_key = session_key(event, transcript_tail)
     turn_tail = current_turn_tail(transcript_tail)
+    goal_source, goal_text = explicit_goal(event, current_session_key, transcript_tail, turn_tail)
     latest_final = latest_assistant_text(event, turn_tail)
-    final_text = recent_assistant_text(event, turn_tail)
 
-    if latest_final and has_task_activity(turn_tail) and not final_has_doc_audit(latest_final):
-        prompt_count = doc_audit_prompt_count(turn_tail)
-        if prompt_count < MAX_DOC_AUDIT_BLOCKS:
-            prompt = DOC_AUDIT_PROMPT if prompt_count == 0 else DOC_AUDIT_RETRY_PROMPT
-            print(
-                json.dumps(
-                    block_response("the final response is missing a documentation audit marker", prompt),
-                    ensure_ascii=False,
-                )
-            )
-            return 0
+    if latest_final and final_is_proposed_plan(latest_final):
+        print(json.dumps(allow_response(), ensure_ascii=False))
+        return 0
 
-    blocked_final = final_mentions_blocked(final_text)
-    reasons: list[str] = []
-    if has_active_plan(turn_tail) and not blocked_final:
-        reasons.append("the task plan still contains pending or in_progress items")
-    if final_mentions_unfinished(final_text) and not blocked_final:
-        reasons.append("the final response says work is still unfinished, unverified, or blocked")
-    if reasons:
-        print(json.dumps(block_response("; ".join(reasons), KEEP_WORKING_PROMPT), ensure_ascii=False))
+    if latest_final and final_has_doc_audit(latest_final) and final_is_complete(latest_final):
+        if ENABLE_SESSION_GOAL:
+            clear_session_goal(current_session_key)
+        print(json.dumps(allow_response(), ensure_ascii=False))
+        return 0
+
+    missing_marker = bool(
+        latest_final
+        and (not final_has_doc_audit(latest_final) or not final_has_completion_audit(latest_final))
+    )
+    if missing_marker:
+        prompt = DOC_AUDIT_RETRY_PROMPT if doc_audit_prompt_count(turn_tail) else DOC_AUDIT_PROMPT
+        prompt = prompt_with_goal(prompt, goal_source, goal_text)
+        print(json.dumps(block_response(prompt), ensure_ascii=False))
         return 0
 
     print(json.dumps(allow_response(), ensure_ascii=False))
