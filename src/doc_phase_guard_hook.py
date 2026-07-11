@@ -3,11 +3,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
+import stat
 import sys
-import hashlib
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +25,9 @@ ENABLE_SESSION_GOAL = os.environ.get("DOC_PHASE_GUARD_ENABLE_SESSION_GOAL", "").
     "yes",
     "on",
 }
+AGENT_DOC_FILE = os.environ.get(
+    "DOC_PHASE_GUARD_AGENT_DOC_FILE", "CLAUDE.md" if ENABLE_SESSION_GOAL else "AGENTS.md"
+).strip() or ("CLAUDE.md" if ENABLE_SESSION_GOAL else "AGENTS.md")
 
 DOC_AUDIT_PROMPT_MARKER = "阶段性文档审计和完成度审计"
 DOC_AUDIT_DONE_RE = re.compile(r"文档审计\s*[:：]\s*(?:已更新|无需更新)\s*[-:：]")
@@ -37,17 +42,24 @@ COMMAND_CLEAR_RE = re.compile(r"^\s*/doc-phase-guard\s+clear\s*$", re.IGNORECASE
 COMMAND_MARKER_RE = re.compile(r"^\s*DOC_PHASE_GUARD_SESSION_GOAL\s*:\s*(.*?)\s*$", re.MULTILINE)
 PROPOSED_PLAN_RE = re.compile(r"^\s*<proposed_plan>\s*.*?\s*</proposed_plan>\s*$", re.DOTALL)
 
-DOC_AUDIT_PROMPT = """在最终回答前，先执行一次阶段性文档审计和完成度审计。
+DOC_AUDIT_PROMPT = f"""在最终回答前，先执行一次阶段性文档审计和完成度审计。
 
 请基于本轮实际工作、文件变更、用户最新请求和当前计划判断：
 
 1. 文档审计
 - 检查本阶段是否改变了用户使用方式、使用说明、命令、API、配置、架构、部署流程、测试方式、运维流程、数据结构或重要实现细节。
 - 如果需要，更新或新增项目文档。
+- 不要只维护已经存在的文档；如果当前项目缺少与本轮变更相关的必要文档，请主动新增聚焦文档。
+- 按文档类型路由更新：
+  - 安装、启用、升级、Agent 集成入口和命令写入 `docs/usage/installation.md` 或同类 usage 文档；
+  - 用户或 Agent 如何执行文档审计、完成度审计、目标设置、文档拆分和索引维护，写入 `docs/usage/documentation-workflow.md`；
+  - hook 行为、阻断条件、prompt 规则、状态存储、agent 差异和运行时语义，写入 `docs/technical/hook-behavior.md`；
+  - 本地开发、测试、仓库结构、发布/安装验证和维护者流程，写入 `docs/technical/development.md`。
+- 如果上述基线文档缺失，且本轮工作触及对应主题，请创建它并更新索引。
 - 每篇文档只写一个主题，避免把多个主题塞进同一篇文档。
 - 项目文档统一放在 `docs/` 目录。
 - 保持三级索引结构：
-  - `AGENTS.md` 指向根文档索引 `docs/index.md`；
+  - `{AGENT_DOC_FILE}` 指向根文档索引 `docs/index.md`；
   - `docs/index.md` 指向分类索引，例如 `docs/usage/index.md`、`docs/technical/index.md`；
   - 分类索引指向具体文档。
 - 新增、移动、删除或重命名文档后，必须同步更新相关索引。
@@ -57,12 +69,16 @@ DOC_AUDIT_PROMPT = """在最终回答前，先执行一次阶段性文档审计�
 2. 完成度审计
 - 检查最近对话目标、当前阶段目标、已承诺计划和整体目标是否完成。
 - 如果上方存在 `<doc_phase_guard_current_goal>`，其中的内容就是必须完成的整体目标。
-- 只有最近对话目标和整体目标都完成，才允许最终回答 `完成度审计：已完成所有任务`。
-- 如果最近对话目标已完成但整体目标还没有完成，请继续推进整体目标，不要最终结束。
-- 如果整体目标、整个项目或当前任务还没有完成，请继续完成，不要最终结束。
-- 如果还有可执行的实现、修复、验证、测试或文档维护工作，请继续完成，不要最终结束。
-- 如果存在多个可行的后续推进方向，且不需要用户提供专属信息、业务偏好、授权或风险确认，请自主选择一个合理方向继续执行，不要要求用户选择方向。
+- 先判断是否可以停止，再选择完成度审计标记；不要为了结束而选择标记。
+- 只有最近对话目标、当前阶段目标、已承诺计划和整体目标都完成，才允许最终回答 `完成度审计：已完成所有任务`。
+- 如果当前请求、当前阶段目标、已承诺计划、整体目标、整个项目或当前任务仍有可执行的实现、修复、验证、测试或文档维护工作，请继续完成，不要最终结束。
+- 如果整体目标未完成但存在多个可行推进方向，且不需要用户提供专属信息、业务偏好、授权或风险确认，请自主选择一个合理方向继续执行；不得把这些方向列为“下一步建议”后标记 `完成度审计：已完成所有任务`。
+- 如果最终回答中仍然提到与当前请求、当前阶段目标、已承诺计划或整体目标相关的“下一步建议、建议继续、仍有缺口、后续可补、可以继续推进”的可执行工作，则不得写 `完成度审计：已完成所有任务`。
+- 只有当后续建议明确属于目标外的可选增强、未来优化或非本轮范围时，才可以在 `完成度审计：已完成所有任务` 后简短列出。
 - 只有在最近对话目标和整体目标均已完成，或确实被缺少用户输入、权限、外部环境等原因阻塞时，才允许最终回答。
+- 只有确实缺少必须由用户提供的输入、业务偏好、授权或风险确认，且模型无法自主决定时，才允许 `完成度审计：需要用户交互 - <内容>`。
+- 只有缺少权限、外部服务、环境状态等非用户对话可以直接解决的条件时，才允许 `完成度审计：外部阻塞 - <内容>`。
+- 只有用户明确要求暂停或停止时，才允许 `完成度审计：用户要求停止 - <内容>`。
 - 最终回答中必须明确写出以下完成度审计标记之一：
   - `完成度审计：已完成所有任务`
   - `完成度审计：需要用户交互 - <必须由用户回答/选择/确认且模型无法自主决定的内容>`
@@ -87,8 +103,12 @@ DOC_AUDIT_RETRY_PROMPT = """阶段性文档审计和完成度审计标记缺失�
 - `文档审计：已更新 - <更新内容>`
 - `文档审计：无需更新 - <原因>`
 
+不要只维护已经存在的文档；如果当前项目缺少与本轮变更相关的必要文档，请主动新增聚焦文档。安装和命令写入 usage 文档；审计工作流写入 `docs/usage/documentation-workflow.md`；hook 运行语义写入 `docs/technical/hook-behavior.md`；开发、测试、仓库结构和维护流程写入 `docs/technical/development.md`。
 如果最近对话目标、当前阶段目标、已承诺计划、整体目标、整个项目或当前任务还没有完成，请继续完成，不要最终结束。
-如果存在多个可行的后续推进方向，且不需要用户提供专属信息、业务偏好、授权或风险确认，请自主选择一个合理方向继续执行，不要要求用户选择方向。
+先判断是否可以停止，再选择完成度审计标记；不要为了结束而选择标记。
+如果存在多个可行推进方向，且不需要用户提供专属信息、业务偏好、授权或风险确认，请自主选择一个合理方向继续执行；不得把这些方向列为“下一步建议”后标记 `完成度审计：已完成所有任务`。
+如果最终回答中仍然提到与当前请求、当前阶段目标、已承诺计划或整体目标相关的“下一步建议、建议继续、仍有缺口、后续可补、可以继续推进”的可执行工作，则不得写 `完成度审计：已完成所有任务`。
+只有当后续建议明确属于目标外的可选增强、未来优化或非本轮范围时，才可以在 `完成度审计：已完成所有任务` 后简短列出。
 只有最近对话目标和整体目标都完成，才允许最终回答 `完成度审计：已完成所有任务`。"""
 
 
@@ -200,9 +220,31 @@ def session_goal_path(session_key_value: str) -> Path:
     return STATE_DIR / safe_state_name(session_key_value)
 
 
+def secure_state_dir() -> None:
+    if STATE_DIR.is_symlink():
+        raise OSError(f"refusing symlink state directory: {STATE_DIR}")
+    STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if STATE_DIR.is_symlink():
+        raise OSError(f"refusing symlink state directory: {STATE_DIR}")
+    STATE_DIR.chmod(0o700)
+
+
 def load_session_goal(session_key_value: str) -> str:
     try:
-        with session_goal_path(session_key_value).open("r", encoding="utf-8") as handle:
+        if STATE_DIR.is_symlink():
+            return ""
+        if STATE_DIR.exists():
+            STATE_DIR.chmod(0o700)
+        goal_path = session_goal_path(session_key_value)
+        if goal_path.is_symlink():
+            return ""
+        if not stat.S_ISREG(os.lstat(goal_path).st_mode):
+            return ""
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        with os.fdopen(os.open(goal_path, flags), "r", encoding="utf-8") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                return ""
+            os.fchmod(handle.fileno(), 0o600)
             data = json.load(handle)
     except (OSError, json.JSONDecodeError):
         return ""
@@ -216,17 +258,36 @@ def save_session_goal(session_key_value: str, goal: str) -> None:
     if not clean_goal:
         clear_session_goal(session_key_value)
         return
+    temporary_path: Path | None = None
     try:
-        STATE_DIR.mkdir(parents=True, exist_ok=True)
-        with session_goal_path(session_key_value).open("w", encoding="utf-8") as handle:
+        secure_state_dir()
+        with tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", dir=STATE_DIR, prefix=".goal-", delete=False
+        ) as handle:
+            temporary_path = Path(handle.name)
+            os.fchmod(handle.fileno(), 0o600)
             json.dump({"goal": clean_goal}, handle, ensure_ascii=False, indent=2)
             handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        goal_path = session_goal_path(session_key_value)
+        os.replace(temporary_path, goal_path)
+        temporary_path = None
+        goal_path.chmod(0o600)
     except OSError:
         return
+    finally:
+        if temporary_path is not None:
+            try:
+                temporary_path.unlink()
+            except FileNotFoundError:
+                pass
 
 
 def clear_session_goal(session_key_value: str) -> None:
     try:
+        if STATE_DIR.is_symlink():
+            return
         session_goal_path(session_key_value).unlink()
     except FileNotFoundError:
         return

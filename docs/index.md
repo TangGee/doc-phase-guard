@@ -2,10 +2,5 @@
 
 Root index for Doc Phase Guard documentation.
 
-## Usage
-
-- [Installation](usage/installation.md)
-
-## Technical
-
-- [Hook Behavior](technical/hook-behavior.md)
+- [Usage Documentation](usage/index.md): installation, upgrades, removal, and the documentation workflow.
+- [Technical Documentation](technical/index.md): hook behavior, security-sensitive state, development, and release verification.

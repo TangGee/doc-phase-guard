@@ -5,8 +5,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import shlex
 import shutil
 import subprocess
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -28,17 +31,60 @@ def load_json(path: Path, default: dict[str, Any]) -> dict[str, Any]:
 
 
 def write_json(path: Path, value: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8") as handle:
-        json.dump(value, handle, ensure_ascii=False, indent=2)
-        handle.write("\n")
+    destination = path.resolve(strict=False) if path.is_symlink() else path
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary_name = tempfile.mkstemp(
+        prefix=f".{destination.name}.", suffix=".tmp", dir=destination.parent
+    )
+    temporary_path = Path(temporary_name)
+    try:
+        mode = destination.stat().st_mode & 0o777 if destination.exists() else 0o600
+        os.fchmod(fd, mode)
+        handle = os.fdopen(fd, "w", encoding="utf-8")
+        fd = -1
+        with handle:
+            json.dump(value, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary_path, destination)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+        try:
+            temporary_path.unlink()
+        except FileNotFoundError:
+            pass
 
 
 def backup(path: Path) -> None:
     if not path.exists():
         return
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
-    shutil.copy2(path, path.with_suffix(path.suffix + f".bak.{stamp}"))
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S%f")
+    candidate = path.with_suffix(path.suffix + f".bak.{stamp}")
+    counter = 1
+    while candidate.exists():
+        candidate = path.with_suffix(path.suffix + f".bak.{stamp}.{counter}")
+        counter += 1
+    shutil.copy2(path, candidate)
+
+
+def copy_file_atomic(source: Path, target: Path, mode: int) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary_name = tempfile.mkstemp(
+        prefix=f".{target.name}.", suffix=".tmp", dir=target.parent
+    )
+    os.close(fd)
+    temporary_path = Path(temporary_name)
+    try:
+        shutil.copy2(source, temporary_path)
+        temporary_path.chmod(mode)
+        os.replace(temporary_path, target)
+    finally:
+        try:
+            temporary_path.unlink()
+        except FileNotFoundError:
+            pass
 
 
 def copy_codex_plugin(home: Path) -> Path:
@@ -77,6 +123,7 @@ def update_personal_marketplace(home: Path) -> Path:
     else:
         plugins.append(entry)
 
+    backup(marketplace)
     write_json(marketplace, data)
     return marketplace
 
@@ -109,6 +156,23 @@ def claude_skills_dir(scope: str, project_dir: Path, home: Path) -> Path:
     return project_dir / ".claude" / "skills"
 
 
+def is_doc_phase_guard_hook(command: Any) -> bool:
+    if not isinstance(command, str):
+        return False
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return False
+    while tokens and "=" in tokens[0] and not tokens[0].startswith(("/", "./")):
+        name, _, _ = tokens[0].partition("=")
+        if not name or not name.replace("_", "a").isalnum() or name[0].isdigit():
+            break
+        tokens.pop(0)
+    if len(tokens) < 2 or not Path(tokens[0]).name.startswith("python"):
+        return False
+    return Path(tokens[1]).name == "doc_phase_guard_hook.py"
+
+
 def merge_stop_hook(settings: dict[str, Any], command: str) -> dict[str, Any]:
     hooks = settings.setdefault("hooks", {})
     if not isinstance(hooks, dict):
@@ -121,28 +185,51 @@ def merge_stop_hook(settings: dict[str, Any], command: str) -> dict[str, Any]:
         "matcher": "",
         "hooks": [{"type": "command", "command": command}],
     }
+
+    cleaned_stop_hooks = []
     for entry in stop_hooks:
         if not isinstance(entry, dict):
+            cleaned_stop_hooks.append(entry)
             continue
-        for hook in entry.get("hooks", []):
-            if isinstance(hook, dict) and hook.get("command") == command:
-                return settings
+        entry_hooks = entry.get("hooks", [])
+        if not isinstance(entry_hooks, list):
+            cleaned_stop_hooks.append(entry)
+            continue
+        removed_guard = False
+        kept_hooks = []
+        for hook in entry_hooks:
+            if isinstance(hook, dict) and is_doc_phase_guard_hook(hook.get("command")):
+                removed_guard = True
+            else:
+                kept_hooks.append(hook)
+        if not removed_guard:
+            cleaned_stop_hooks.append(entry)
+            continue
+        if kept_hooks:
+            next_entry = dict(entry)
+            next_entry["hooks"] = kept_hooks
+            cleaned_stop_hooks.append(next_entry)
+    stop_hooks[:] = cleaned_stop_hooks
     stop_hooks.append(new_entry)
     return settings
 
 
 def install_claude(home: Path, scope: str, project_dir: Path) -> None:
     runtime_dir = home / ".doc-phase-guard"
-    runtime_dir.mkdir(parents=True, exist_ok=True)
     runtime = runtime_dir / "doc_phase_guard_hook.py"
-    shutil.copy2(ROOT / "src" / "doc_phase_guard_hook.py", runtime)
-    runtime.chmod(0o755)
 
     settings_path = claude_settings_path(scope, project_dir, home)
     settings = load_json(settings_path, {})
+    command = (
+        "DOC_PHASE_GUARD_ENABLE_SESSION_GOAL=1 "
+        "DOC_PHASE_GUARD_AGENT_DOC_FILE=CLAUDE.md "
+        f"python3 {shlex.quote(str(runtime))}"
+    )
+    merged_settings = merge_stop_hook(settings, command)
+
     backup(settings_path)
-    command = f"DOC_PHASE_GUARD_ENABLE_SESSION_GOAL=1 python3 {runtime}"
-    write_json(settings_path, merge_stop_hook(settings, command))
+    copy_file_atomic(ROOT / "src" / "doc_phase_guard_hook.py", runtime, 0o755)
+    write_json(settings_path, merged_settings)
     print(f"Installed Claude Code hook in: {settings_path}")
 
     skill_target = claude_skills_dir(scope, project_dir, home) / PLUGIN_NAME

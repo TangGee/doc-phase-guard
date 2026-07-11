@@ -1,0 +1,46 @@
+name: Feature request
+description: Propose a focused improvement to Doc Phase Guard.
+title: "[Feature] "
+labels:
+  - enhancement
+body:
+  - type: dropdown
+    id: integration
+    attributes:
+      label: Area
+      options:
+        - Codex integration
+        - Claude Code integration
+        - Hook behavior
+        - Installer
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem to solve
+      description: Describe the workflow or limitation, without private project data.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Explain the smallest useful change and how a user would observe it.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues for a similar request.
+          required: true
+        - label: I agree to follow the Code of Conduct.
+          required: true

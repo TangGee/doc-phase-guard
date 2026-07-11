@@ -1,0 +1,65 @@
+name: Bug report
+description: Report a reproducible problem in the hook or installer.
+title: "[Bug] "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: Do not include secrets, private goal text, or transcript content. Report security issues through the private link shown on the issue chooser.
+  - type: dropdown
+    id: integration
+    attributes:
+      label: Integration
+      options:
+        - Codex
+        - Claude Code
+        - Installer
+        - Shared hook runtime
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Include Python, operating system, and Agent CLI versions.
+      placeholder: Python 3.12, Ubuntu 24.04, Codex 0.144.1
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: Describe what happened and its impact.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Reproduction
+      description: Provide the smallest safe sequence that reproduces the issue.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Sanitized diagnostics
+      description: Include relevant output only after removing private paths, goals, transcripts, and credentials.
+      render: shell
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues for the same problem.
+          required: true
+        - label: I removed secrets and private project data from this report.
+          required: true
+        - label: I agree to follow the Code of Conduct.
+          required: true
