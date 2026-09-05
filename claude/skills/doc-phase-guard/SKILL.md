@@ -6,6 +6,7 @@ disable-model-invocation: true
 ---
 
 DOC_PHASE_GUARD_SESSION_GOAL: $ARGUMENTS
+DOC_PHASE_GUARD_SESSION_GOAL_END
 
 Use this skill only when the user invokes `/doc-phase-guard`.
 

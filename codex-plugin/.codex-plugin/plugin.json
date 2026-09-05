@@ -1,6 +1,6 @@
 {
   "name": "doc-phase-guard",
-  "version": "0.1.0+codex.20260711020936",
+  "version": "0.1.0+codex.20260905134610",
   "description": "Stop-hook guardrails that require phase documentation and completion audits before ending coding turns.",
   "author": {
     "name": "doc-phase-guard contributors"

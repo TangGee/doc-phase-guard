@@ -15,8 +15,6 @@ from typing import Any
 
 
 MAX_TRANSCRIPT_BYTES = 600_000
-MAX_RECENT_CHARS = 120_000
-MAX_GOAL_CHARS = int(os.environ.get("DOC_PHASE_GUARD_MAX_GOAL_CHARS", "2000"))
 GLOBAL_GOAL_FILE = os.environ.get("DOC_PHASE_GUARD_GLOBAL_GOAL_FILE", "AGENT_GOAL.md")
 STATE_DIR = Path(os.environ.get("DOC_PHASE_GUARD_STATE_DIR", "~/.doc-phase-guard/session-goals")).expanduser()
 ENABLE_SESSION_GOAL = os.environ.get("DOC_PHASE_GUARD_ENABLE_SESSION_GOAL", "").strip().lower() in {
@@ -30,93 +28,65 @@ AGENT_DOC_FILE = os.environ.get(
 ).strip() or ("CLAUDE.md" if ENABLE_SESSION_GOAL else "AGENTS.md")
 
 DOC_AUDIT_PROMPT_MARKER = "阶段性文档审计和完成度审计"
-DOC_AUDIT_DONE_RE = re.compile(r"文档审计\s*[:：]\s*(?:已更新|无需更新)\s*[-:：]")
-COMPLETION_AUDIT_DONE_RE = re.compile(
-    r"完成度审计\s*[:：]\s*已完成所有任务(?:\s|[。.!！?？]|$)"
-)
+MAX_AUDIT_ATTEMPTS = 3
+DOC_AUDIT_DONE_RE = re.compile(r"文档审计[ \t]*[:：][ \t]*(已更新|无需更新)[ \t]*[-:：][ \t]*(\S.*)")
+COMPLETION_AUDIT_DONE_RE = re.compile(r"完成度审计[ \t]*[:：][ \t]*(已完成所有任务)[。.]?")
 COMPLETION_AUDIT_STOP_RE = re.compile(
-    r"完成度审计\s*[:：]\s*(?:需要用户交互|外部阻塞|用户要求停止)\s*[-:：]\s*\S"
+    r"完成度审计[ \t]*[:：][ \t]*(需要用户交互|外部阻塞|用户要求停止)[ \t]*[-:：][ \t]*(\S.*)"
 )
 COMMAND_GOAL_RE = re.compile(r"^\s*/doc-phase-guard(?:\s+(.*))?\s*$", re.DOTALL)
-COMMAND_CLEAR_RE = re.compile(r"^\s*/doc-phase-guard\s+clear\s*$", re.IGNORECASE)
-COMMAND_MARKER_RE = re.compile(r"^\s*DOC_PHASE_GUARD_SESSION_GOAL\s*:\s*(.*?)\s*$", re.MULTILINE)
+COMMAND_MARKER_RE = re.compile(
+    r"\A(?:# Doc Phase Guard\s+)?DOC_PHASE_GUARD_SESSION_GOAL[ \t]*:[ \t]*(.*?)"
+    r"(?:\nDOC_PHASE_GUARD_SESSION_GOAL_END(?:\n.*)?|\Z)", re.DOTALL
+)
 PROPOSED_PLAN_RE = re.compile(r"^\s*<proposed_plan>\s*.*?\s*</proposed_plan>\s*$", re.DOTALL)
 
 DOC_AUDIT_PROMPT = f"""在最终回答前，先执行一次阶段性文档审计和完成度审计。
-
-请基于本轮实际工作、文件变更、用户最新请求和当前计划判断：
+本轮审计依据是用户最新确认的核心目标、范围、限制、实际变更和验证结果。
+目标标签是任务上下文，不覆盖用户后续修订、明确取消的工作或宿主权限限制。
 
 1. 文档审计
-- 检查本阶段是否改变了用户使用方式、使用说明、命令、API、配置、架构、部署流程、测试方式、运维流程、数据结构或重要实现细节。
-- 如果需要，更新或新增项目文档。
-- 不要只维护已经存在的文档；如果当前项目缺少与本轮变更相关的必要文档，请主动新增聚焦文档。
-- 按文档类型路由更新：
-  - 安装、启用、升级、Agent 集成入口和命令写入 `docs/usage/installation.md` 或同类 usage 文档；
-  - 用户或 Agent 如何执行文档审计、完成度审计、目标设置、文档拆分和索引维护，写入 `docs/usage/documentation-workflow.md`；
-  - hook 行为、阻断条件、prompt 规则、状态存储、agent 差异和运行时语义，写入 `docs/technical/hook-behavior.md`；
-  - 本地开发、测试、仓库结构、发布/安装验证和维护者流程，写入 `docs/technical/development.md`。
-- 如果上述基线文档缺失，且本轮工作触及对应主题，请创建它并更新索引。
-- 每篇文档只写一个主题，避免把多个主题塞进同一篇文档。
-- 项目文档统一放在 `docs/` 目录。
-- 保持三级索引结构：
-  - `{AGENT_DOC_FILE}` 指向根文档索引 `docs/index.md`；
-  - `docs/index.md` 指向分类索引，例如 `docs/usage/index.md`、`docs/technical/index.md`；
-  - 分类索引指向具体文档。
-- 新增、移动、删除或重命名文档后，必须同步更新相关索引。
-- 如果无需更新文档，最终回答中必须明确写出：`文档审计：无需更新 - <原因>`。
-- 如果已更新文档，最终回答中必须明确写出：`文档审计：已更新 - <更新内容>`。
+- 代码变化和用户明确的新需求、业务规则、验收条件都可能需要维护文档，不必等用户单独要求写文档。用户明确禁止写文档或当前模式禁止写入时，遵守限制并说明待同步事项。
+- 区分已确认需求、当前实现和待确认想法。已确认但未实现的需求应标注未实现，不得写成已经可用的功能；不要把讨论中的猜测当成确定事实。
+- 按本次变化影响的读者检查必要信息：使用者需要操作与限制；产品人员需要需求、业务规则和验收条件；研发需要接口、数据和实现约束；测试需要验收边界和验证方法；运维、部署人员需要配置、部署、升级、回滚和排障信息。
+- 只维护与项目和本次变化相关的必要知识。同一事实集中维护，其他文档通过链接引用，不必为每种角色重复写一份。
+- 需求从 A 变为 B 时，现状文档直接描述 B，删除失效说明，修正相关引用，合并重复内容，消除跨文档矛盾。只有需要追溯时才把历史和原因放入独立变更记录，不把现状文档写成工作流水账。
+- 不要只维护已经存在的文档；确实缺少必要知识时主动新增聚焦文档。按项目实际主题组织，不强制生成与项目无关的审计或 hook 文档。
+- 文档应全面、准确、简洁，既能供相关人员完成工作，也能作为 Agent 的知识库。避免重复解释、无关细节和没有信息量的段落。
+- 项目文档放在 docs/ 下，每篇聚焦一个主题。保持 `{AGENT_DOC_FILE}` 指向 `docs/index.md`，根索引指向分类索引，分类索引指向具体文档。新增、移动或删除文档时同步索引。
+- 文档维护与实现完成度分别判断。纯问答或没有新增必要知识的工作可以无需更新；未实现的已确认需求仍可能需要记录。
 
 2. 完成度审计
-- 检查最近对话目标、当前阶段目标、已承诺计划和整体目标是否完成。
-- 如果上方存在 `<doc_phase_guard_current_goal>`，其中的内容就是必须完成的整体目标。
-- 先判断是否可以停止，再选择完成度审计标记；不要为了结束而选择标记。
-- 只有最近对话目标、当前阶段目标、已承诺计划和整体目标都完成，才允许最终回答 `完成度审计：已完成所有任务`。
-- 如果当前请求、当前阶段目标、已承诺计划、整体目标、整个项目或当前任务仍有可执行的实现、修复、验证、测试或文档维护工作，请继续完成，不要最终结束。
-- 如果整体目标未完成但存在多个可行推进方向，且不需要用户提供专属信息、业务偏好、授权或风险确认，请自主选择一个合理方向继续执行；不得把这些方向列为“下一步建议”后标记 `完成度审计：已完成所有任务`。
-- 如果最终回答中仍然提到与当前请求、当前阶段目标、已承诺计划或整体目标相关的“下一步建议、建议继续、仍有缺口、后续可补、可以继续推进”的可执行工作，则不得写 `完成度审计：已完成所有任务`。
-- 只有当后续建议明确属于目标外的可选增强、未来优化或非本轮范围时，才可以在 `完成度审计：已完成所有任务` 后简短列出。
-- 只有在最近对话目标和整体目标均已完成，或确实被缺少用户输入、权限、外部环境等原因阻塞时，才允许最终回答。
-- 只有确实缺少必须由用户提供的输入、业务偏好、授权或风险确认，且模型无法自主决定时，才允许 `完成度审计：需要用户交互 - <内容>`。
-- 只有缺少权限、外部服务、环境状态等非用户对话可以直接解决的条件时，才允许 `完成度审计：外部阻塞 - <内容>`。
-- 只有用户明确要求暂停或停止时，才允许 `完成度审计：用户要求停止 - <内容>`。
-- 最终回答中必须明确写出以下完成度审计标记之一：
-  - `完成度审计：已完成所有任务`
-  - `完成度审计：需要用户交互 - <必须由用户回答/选择/确认且模型无法自主决定的内容>`
-  - `完成度审计：外部阻塞 - <缺少权限、外部服务、环境状态等阻塞>`
-  - `完成度审计：用户要求停止 - <用户明确暂停/停止的原因>`
+- 从用户最新确认的请求和目标中列出必要结果及验收条件，并逐项对照实际实现、文件变化和已有验证证据。不得仅凭计划已勾选、代码已提交或一句已完成判断成功。
+- 如果上方存在 <doc_phase_guard_current_goal>，核对其中的核心目标。用户后续缩小、替换、暂停或取消目标时，以最新明确要求为准；未取消的目标继续保留，不把普通追问自动当成新目标。
+- 检查目标范围内必要的实现、错误处理、测试、验证和文档同步。存在可自主执行的缺口就继续完成；有多个可行方向时自主选择，不把目标内必要工作列为下一步建议后结束。
+- 不把整个项目中无关的优化扩展为本轮任务。只有用户要求完成整个项目时，才按整个项目的验收范围检查。
+- 先判断是否可以停止，再选择完成度审计标记。完成必须有相应证据；确实缺少用户专属输入、授权或外部条件时说明具体阻塞；用户明确要求暂停或停止时尊重该要求。
+- 如果需要继续，请直接执行，不要只说明还需要做什么。继续工作后，在最终回答前根据最新结果重新核对两项审计。
 
-如果需要继续，请直接继续执行下一步，不要只说明还需要做什么。"""
+最终回答必须在代码块、引用和示例之外，用独立的普通文本行分别声明一个完成度结论和一个文档结论。
+完成度结论选择其一：
+完成度审计：已完成所有任务
+完成度审计：需要用户交互 - 具体缺少的用户输入或授权
+完成度审计：外部阻塞 - 具体缺少的外部条件
+完成度审计：用户要求停止 - 用户明确暂停或停止的要求
+文档结论选择其一，原因或更新内容不能为空：
+文档审计：已更新 - 实际同步的必要知识
+文档审计：无需更新 - 本轮无需更新或不能写入的具体原因
+标记只是审计结果声明，不能代替核对目标、证据和文档。"""
 
-DOC_AUDIT_RETRY_PROMPT = """阶段性文档审计和完成度审计标记缺失。
-
-在最终回答前，请完成文档审计和完成度审计，并在最终回答中同时包含以下两类标记：
-
-1. 一个完成度审计标记：
-
-- `完成度审计：已完成所有任务`
-- `完成度审计：需要用户交互 - <必须由用户回答/选择/确认且模型无法自主决定的内容>`
-- `完成度审计：外部阻塞 - <缺少权限、外部服务、环境状态等阻塞>`
-- `完成度审计：用户要求停止 - <用户明确暂停/停止的原因>`
-
-2. 一个文档审计标记：
-
-- `文档审计：已更新 - <更新内容>`
-- `文档审计：无需更新 - <原因>`
-
-不要只维护已经存在的文档；如果当前项目缺少与本轮变更相关的必要文档，请主动新增聚焦文档。安装和命令写入 usage 文档；审计工作流写入 `docs/usage/documentation-workflow.md`；hook 运行语义写入 `docs/technical/hook-behavior.md`；开发、测试、仓库结构和维护流程写入 `docs/technical/development.md`。
-如果最近对话目标、当前阶段目标、已承诺计划、整体目标、整个项目或当前任务还没有完成，请继续完成，不要最终结束。
-先判断是否可以停止，再选择完成度审计标记；不要为了结束而选择标记。
-如果存在多个可行推进方向，且不需要用户提供专属信息、业务偏好、授权或风险确认，请自主选择一个合理方向继续执行；不得把这些方向列为“下一步建议”后标记 `完成度审计：已完成所有任务`。
-如果最终回答中仍然提到与当前请求、当前阶段目标、已承诺计划或整体目标相关的“下一步建议、建议继续、仍有缺口、后续可补、可以继续推进”的可执行工作，则不得写 `完成度审计：已完成所有任务`。
-只有当后续建议明确属于目标外的可选增强、未来优化或非本轮范围时，才可以在 `完成度审计：已完成所有任务` 后简短列出。
-只有最近对话目标和整体目标都完成，才允许最终回答 `完成度审计：已完成所有任务`。"""
-
-
-def truncate_text(text: str, max_chars: int = MAX_GOAL_CHARS) -> str:
-    normalized = text.strip()
-    if len(normalized) <= max_chars:
-        return normalized
-    return normalized[:max_chars].rstrip() + "\n...[目标内容已截断]"
+DOC_AUDIT_RETRY_PROMPT = """阶段性文档审计和完成度审计尚未得到有效结论。
+请先核对最新核心目标、验收证据和必要文档；有目标内可执行缺口就继续完成。
+维护文档时区分已确认需求与当前实现，更新现状并清理过时、重复或矛盾信息。
+遵守用户最新范围和写入限制，不为补标记而宣称成功。
+最终回答中，用代码块、引用和示例之外的独立普通文本行，各声明一个结论：
+完成度审计：已完成所有任务
+完成度审计：需要用户交互 - 具体原因
+完成度审计：外部阻塞 - 具体原因
+完成度审计：用户要求停止 - 具体原因
+文档审计：已更新 - 具体内容
+文档审计：无需更新 - 具体原因
+不要同时声明多个完成度或文档结论。"""
 
 
 def load_stdin() -> dict[str, Any]:
@@ -130,19 +100,37 @@ def load_stdin() -> dict[str, Any]:
     return value if isinstance(value, dict) else {"_value": value}
 
 
-def read_tail(path: str | None) -> str:
+def read_records(path: str | None) -> list[tuple[str, dict[str, Any]]]:
+    """Read complete recent records with stable byte-position identities."""
     if not path:
-        return ""
+        return []
     try:
         transcript = Path(path).expanduser()
         with transcript.open("rb") as handle:
             handle.seek(0, os.SEEK_END)
             size = handle.tell()
-            handle.seek(max(0, size - MAX_TRANSCRIPT_BYTES))
+            start = max(0, size - MAX_TRANSCRIPT_BYTES)
+            handle.seek(start)
+            if start:
+                handle.readline()
+            offset = handle.tell()
             data = handle.read()
     except OSError:
-        return ""
-    return data.decode("utf-8", errors="replace")[-MAX_RECENT_CHARS:]
+        return []
+    records = []
+    transcript_identity = os.fsencode(transcript.resolve())
+    for line in data.splitlines(keepends=True):
+        identity = hashlib.sha256(
+            transcript_identity + str(offset).encode() + line
+        ).hexdigest()
+        offset += len(line)
+        try:
+            item = json.loads(line)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            continue
+        if isinstance(item, dict):
+            records.append((identity, item))
+    return records
 
 
 def safe_state_name(value: str) -> str:
@@ -229,35 +217,29 @@ def secure_state_dir() -> None:
     STATE_DIR.chmod(0o700)
 
 
-def load_session_goal(session_key_value: str) -> str:
+def load_state(session_key_value: str) -> dict[str, Any]:
     try:
         if STATE_DIR.is_symlink():
-            return ""
+            return {}
         if STATE_DIR.exists():
             STATE_DIR.chmod(0o700)
         goal_path = session_goal_path(session_key_value)
         if goal_path.is_symlink():
-            return ""
+            return {}
         if not stat.S_ISREG(os.lstat(goal_path).st_mode):
-            return ""
+            return {}
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
         with os.fdopen(os.open(goal_path, flags), "r", encoding="utf-8") as handle:
             if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
-                return ""
+                return {}
             os.fchmod(handle.fileno(), 0o600)
             data = json.load(handle)
-    except (OSError, json.JSONDecodeError):
-        return ""
-    if isinstance(data, dict) and isinstance(data.get("goal"), str):
-        return data["goal"].strip()
-    return ""
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
-def save_session_goal(session_key_value: str, goal: str) -> None:
-    clean_goal = goal.strip()
-    if not clean_goal:
-        clear_session_goal(session_key_value)
-        return
+def save_state(session_key_value: str, data: dict[str, Any]) -> bool:
     temporary_path: Path | None = None
     try:
         secure_state_dir()
@@ -266,7 +248,7 @@ def save_session_goal(session_key_value: str, goal: str) -> None:
         ) as handle:
             temporary_path = Path(handle.name)
             os.fchmod(handle.fileno(), 0o600)
-            json.dump({"goal": clean_goal}, handle, ensure_ascii=False, indent=2)
+            json.dump(data, handle, ensure_ascii=False, indent=2)
             handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
@@ -274,17 +256,23 @@ def save_session_goal(session_key_value: str, goal: str) -> None:
         os.replace(temporary_path, goal_path)
         temporary_path = None
         goal_path.chmod(0o600)
+        return True
     except OSError:
-        return
+        return False
     finally:
         if temporary_path is not None:
             try:
                 temporary_path.unlink()
-            except FileNotFoundError:
+            except OSError:
                 pass
 
 
 def clear_session_goal(session_key_value: str) -> None:
+    data = load_state(session_key_value)
+    if data.get("command_id"):
+        data.pop("goal", None)
+        save_state(session_key_value, data)
+        return
     try:
         if STATE_DIR.is_symlink():
             return
@@ -295,15 +283,20 @@ def clear_session_goal(session_key_value: str) -> None:
         return
 
 
+def load_session_goal(session_key_value: str) -> str:
+    goal = load_state(session_key_value).get("goal", "")
+    return goal.strip() if isinstance(goal, str) else ""
+
+
 def collect_text(value: Any) -> str:
     if isinstance(value, str):
         return value
     if isinstance(value, dict):
+        if value.get("type") in {"tool_use", "tool_result", "thinking", "redacted_thinking"}:
+            return ""
         chunks: list[str] = []
         for key, child in value.items():
             if key in {"text", "content", "message", "final_answer"}:
-                chunks.append(collect_text(child))
-            elif isinstance(child, (dict, list)):
                 chunks.append(collect_text(child))
         return "\n".join(chunk for chunk in chunks if chunk)
     if isinstance(value, list):
@@ -312,19 +305,22 @@ def collect_text(value: Any) -> str:
 
 
 def extract_role_text(value: Any, role_name: str) -> str:
-    if isinstance(value, dict):
-        role = value.get("role")
-        if role == role_name:
-            return collect_text(value)
-        return "\n".join(
-            text for text in (extract_role_text(v, role_name) for v in value.values()) if text
-        )
-    if isinstance(value, list):
-        return "\n".join(text for text in (extract_role_text(v, role_name) for v in value) if text)
+    if not isinstance(value, dict):
+        return ""
+    if value.get("type") == "response_item":
+        value = value.get("payload", {})
+    elif value.get("type") in {"user", "assistant"}:
+        value = value.get("message", {})
+    if isinstance(value, dict) and value.get("role") == role_name:
+        return collect_text(value.get("content", ""))
     return ""
 
 
 def extract_assistant_text(value: Any) -> str:
+    if isinstance(value, dict):
+        payload = value.get("payload", value)
+        if isinstance(payload, dict) and payload.get("channel") in {"analysis", "commentary"}:
+            return ""
     text = extract_role_text(value, "assistant")
     if text:
         return text
@@ -341,48 +337,24 @@ def extract_real_user_text(value: Any) -> str:
         payload = value.get("payload")
         if isinstance(payload, dict) and payload.get("type") == "user_message":
             text = str(payload.get("message") or "").strip()
-    if not text or text.startswith("<hook_prompt"):
+    if not text or text.startswith((
+        "<hook_prompt", DOC_AUDIT_PROMPT_MARKER,
+        "在最终回答前，先执行一次阶段性文档审计和完成度审计。",
+        '最终目标提醒：\n<doc_phase_guard_current_goal source="',
+        "此前规划阶段的文档审计尚未完成。",
+    )):
         return ""
     return text
 
 
-def real_user_text_chunks(transcript_tail: str) -> list[str]:
-    user_chunks: list[str] = []
-    for line in transcript_tail.splitlines():
-        try:
-            item = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        text = extract_real_user_text(item)
-        if text:
-            user_chunks.append(text)
-    return user_chunks
-
-
 def command_goal_from_text(text: str) -> str | None:
-    marker_goals = [goal.strip() for goal in COMMAND_MARKER_RE.findall(text)]
-    for goal in reversed(marker_goals):
-        if not goal or goal == "$ARGUMENTS":
-            continue
-        return "" if goal.lower() == "clear" else goal
-    if COMMAND_CLEAR_RE.match(text):
-        return ""
-    match = COMMAND_GOAL_RE.match(text)
+    match = COMMAND_MARKER_RE.fullmatch(text.strip()) or COMMAND_GOAL_RE.fullmatch(text)
     if not match:
         return None
     goal = (match.group(1) or "").strip()
-    if not goal:
+    if not goal or goal == "$ARGUMENTS":
         return None
     return goal if goal.lower() != "clear" else ""
-
-
-def latest_command_goal(transcript_tail: str) -> str | None:
-    latest: str | None = None
-    for text in real_user_text_chunks(transcript_tail):
-        parsed = command_goal_from_text(text)
-        if parsed is not None:
-            latest = parsed
-    return latest
 
 
 def assistant_text_chunks(transcript_tail: str) -> list[str]:
@@ -414,14 +386,18 @@ def current_turn_tail(transcript_tail: str) -> str:
 
 
 def workspace_root(event: dict[str, Any], transcript_tail: str) -> Path:
-    for key in ("cwd", "workspace", "workspace_root", "workspaceRoot"):
+    for key in ("workspace_root", "workspaceRoot", "workspace"):
         value = event.get(key)
         if isinstance(value, str) and value.strip():
-            return Path(value).expanduser()
-    cwd = transcript_cwd(transcript_tail)
-    if cwd:
-        return Path(cwd).expanduser()
-    return Path.cwd()
+            return Path(value).expanduser().resolve()
+    cwd = event.get("cwd") or transcript_cwd(transcript_tail) or str(Path.cwd())
+    start = Path(cwd).expanduser().resolve()
+    for candidate in (start, *start.parents):
+        if (candidate / ".git").exists():
+            return candidate
+        if (candidate / GLOBAL_GOAL_FILE).is_file():
+            return candidate
+    return start
 
 
 def read_global_goal(event: dict[str, Any], transcript_tail: str) -> str:
@@ -436,7 +412,8 @@ def read_global_goal(event: dict[str, Any], transcript_tail: str) -> str:
 
 
 def explicit_goal(
-    event: dict[str, Any], session_key_value: str, transcript_tail: str, turn_tail: str
+    event: dict[str, Any], session_key_value: str, transcript_tail: str,
+    records: list[tuple[str, dict[str, Any]]],
 ) -> tuple[str, str]:
     if not ENABLE_SESSION_GOAL:
         global_goal = read_global_goal(event, transcript_tail)
@@ -444,12 +421,17 @@ def explicit_goal(
             return ("overall-goal", global_goal)
         return ("", "")
 
-    command_goal = latest_command_goal(turn_tail)
-    if command_goal is not None:
-        if command_goal:
-            save_session_goal(session_key_value, command_goal)
-            return ("session-goal", command_goal)
-        clear_session_goal(session_key_value)
+    state = load_state(session_key_value)
+    for identity, item in reversed(records):
+        command_goal = command_goal_from_text(extract_real_user_text(item))
+        if command_goal is None:
+            continue
+        if identity != state.get("command_id"):
+            state = {"command_id": identity, "goal": command_goal}
+            save_state(session_key_value, state)
+            if command_goal:
+                return ("session-goal", command_goal)
+        break
     stored_goal = load_session_goal(session_key_value)
     if stored_goal:
         return ("session-goal", stored_goal)
@@ -465,7 +447,7 @@ def goal_block(source: str, goal: str) -> str:
     return (
         "最终目标提醒：\n"
         f'<doc_phase_guard_current_goal source="{source}">\n'
-        f"{truncate_text(goal)}\n"
+        f"{goal.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')}\n"
         "</doc_phase_guard_current_goal>\n\n"
     )
 
@@ -478,21 +460,11 @@ def prompt_with_goal(prompt: str, source: str, goal: str) -> str:
 def latest_assistant_text(event: dict[str, Any], turn_tail: str) -> str:
     direct = str(event.get("last_assistant_message") or "").strip()
     if direct:
-        return direct[-20_000:]
+        return direct
     chunks = assistant_text_chunks(turn_tail)
     if chunks:
-        return chunks[-1][-20_000:]
-    return turn_tail[-20_000:]
-
-
-def recent_assistant_text(event: dict[str, Any], turn_tail: str) -> str:
-    direct = str(event.get("last_assistant_message") or "").strip()
-    if direct:
-        return direct[-20_000:]
-    chunks = assistant_text_chunks(turn_tail)
-    if chunks:
-        return "\n".join(chunks[-4:])[-20_000:]
-    return turn_tail[-20_000:]
+        return chunks[-1]
+    return ""
 
 
 def latest_collaboration_mode(transcript_tail: str) -> str:
@@ -501,6 +473,8 @@ def latest_collaboration_mode(transcript_tail: str) -> str:
         try:
             item = json.loads(line)
         except json.JSONDecodeError:
+            continue
+        if not isinstance(item, dict) or item.get("type") != "turn_context":
             continue
         mode = extract_collaboration_mode(item)
         if mode:
@@ -553,30 +527,47 @@ def event_collaboration_mode(event: dict[str, Any]) -> str:
     return ""
 
 
-def is_plan_mode(event: dict[str, Any], transcript_tail: str) -> bool:
-    return (event_collaboration_mode(event) or latest_collaboration_mode(transcript_tail)) == "plan"
-
-
-def final_has_doc_audit(final_text: str) -> bool:
-    return bool(DOC_AUDIT_DONE_RE.search(final_text))
-
-
-def final_has_completion_audit(final_text: str) -> bool:
-    return bool(
-        COMPLETION_AUDIT_DONE_RE.search(final_text) or COMPLETION_AUDIT_STOP_RE.search(final_text)
-    )
-
-
-def final_is_complete(final_text: str) -> bool:
-    return bool(COMPLETION_AUDIT_DONE_RE.search(final_text))
+def audit_status(final_text: str) -> str:
+    """Accept exactly one plain declaration per audit, excluding Markdown examples."""
+    declarations: dict[str, list[str]] = {"文档审计": [], "完成度审计": []}
+    fence = ""
+    fence_size = 0
+    for raw in final_text.splitlines():
+        line = raw.strip()
+        if line.startswith(">"):
+            continue
+        marker = re.match(r"(`{3,}|~{3,})(.*)$", line)
+        if marker:
+            token, rest = marker.groups()
+            if not fence:
+                fence, fence_size = token[0], len(token)
+            elif token[0] == fence and len(token) >= fence_size and not rest.strip():
+                fence = ""
+            continue
+        if fence or raw.startswith(("    ", "\t")):
+            continue
+        for name in declarations:
+            if line.startswith(name):
+                declarations[name].append(line)
+    docs, completion = declarations.values()
+    if len(docs) != 1 or len(completion) != 1:
+        return ""
+    doc_match = DOC_AUDIT_DONE_RE.fullmatch(docs[0])
+    result = COMPLETION_AUDIT_DONE_RE.fullmatch(completion[0])
+    if result is None:
+        result = COMPLETION_AUDIT_STOP_RE.fullmatch(completion[0])
+    if doc_match is None or result is None:
+        return ""
+    reasons = [doc_match.group(2)]
+    if result.lastindex == 2:
+        reasons.append(result.group(2))
+    if any(reason.strip() in {"...", "<原因>", "<内容>", "<更新内容>"} for reason in reasons):
+        return ""
+    return result.group(1)
 
 
 def final_is_proposed_plan(final_text: str) -> bool:
     return bool(PROPOSED_PLAN_RE.match(final_text))
-
-
-def doc_audit_prompt_count(transcript_tail: str) -> int:
-    return transcript_tail.count(DOC_AUDIT_PROMPT_MARKER)
 
 
 def allow_response() -> dict[str, Any]:
@@ -587,50 +578,87 @@ def block_response(prompt: str) -> dict[str, Any]:
     return {"decision": "block", "reason": prompt}
 
 
-def main() -> int:
-    event = load_stdin()
+def audit_unavailable(message: str) -> dict[str, Any]:
+    return {"systemMessage": message + " 审计未通过，未将任务标记为完成或清除目标。"}
+
+
+def check_stop(event: dict[str, Any]) -> dict[str, Any]:
     event_name = str(
-        event.get("hook_event_name")
-        or event.get("hookEventName")
-        or event.get("hook_event")
-        or event.get("event")
-        or ""
+        event.get("hook_event_name") or event.get("hookEventName")
+        or event.get("hook_event") or event.get("event") or ""
     )
-    if event_name and event_name not in {"Stop", "SubagentStop"}:
-        print(json.dumps(allow_response(), ensure_ascii=False))
-        return 0
+    if event_name not in {"Stop", "SubagentStop"}:
+        return allow_response()
 
-    transcript_tail = read_tail(event.get("transcript_path") or event.get("transcriptPath"))
-    if is_plan_mode(event, transcript_tail):
-        print(json.dumps(allow_response(), ensure_ascii=False))
-        return 0
-
+    records = read_records(event.get("transcript_path") or event.get("transcriptPath"))
+    transcript_tail = "\n".join(json.dumps(item, ensure_ascii=False) for _, item in records)
     current_session_key = session_key(event, transcript_tail)
+    if event_name == "SubagentStop":
+        child = event.get("agent_id") or event.get("agentId") or event.get("transcript_path")
+        current_session_key += f":subagent:{child or 'unknown'}"
+    root = workspace_root(event, transcript_tail)
+    agent = "claude" if ENABLE_SESSION_GOAL else "codex"
+    audit_key = f"audit:{agent}:{root}:{current_session_key}"
+    state = load_state(audit_key)
+    goal_source, goal_text = explicit_goal(event, current_session_key, transcript_tail, records)
     turn_tail = current_turn_tail(transcript_tail)
-    goal_source, goal_text = explicit_goal(event, current_session_key, transcript_tail, turn_tail)
     latest_final = latest_assistant_text(event, turn_tail)
+    mode = event_collaboration_mode(event) or latest_collaboration_mode(transcript_tail)
+    if mode == "plan" or (not mode and final_is_proposed_plan(latest_final)):
+        state["pending_plan_docs"] = True
+        state.pop("scope", None)
+        if not save_state(audit_key, state):
+            return audit_unavailable("无法保存规划阶段的待审计状态。")
+        return allow_response()
 
-    if latest_final and final_is_proposed_plan(latest_final):
-        print(json.dumps(allow_response(), ensure_ascii=False))
-        return 0
-
-    if latest_final and final_has_doc_audit(latest_final) and final_is_complete(latest_final):
-        if ENABLE_SESSION_GOAL:
-            clear_session_goal(current_session_key)
-        print(json.dumps(allow_response(), ensure_ascii=False))
-        return 0
-
-    missing_marker = bool(
-        latest_final
-        and (not final_has_doc_audit(latest_final) or not final_has_completion_audit(latest_final))
+    request_id = next(
+        (identity for identity, item in reversed(records) if extract_real_user_text(item)),
+        str(event.get("turn_id") or event.get("turnId") or state.get("request_id", "unknown-turn")),
     )
-    if missing_marker:
-        prompt = DOC_AUDIT_RETRY_PROMPT if doc_audit_prompt_count(turn_tail) else DOC_AUDIT_PROMPT
-        prompt = prompt_with_goal(prompt, goal_source, goal_text)
-        print(json.dumps(block_response(prompt), ensure_ascii=False))
-        return 0
+    scope = hashlib.sha256(
+        json.dumps([request_id, goal_source, goal_text], ensure_ascii=False).encode()
+    ).hexdigest()
+    same_scope = state.get("scope") == scope
+    attempts = state.get("attempts", 0) if same_scope else 0
+    if not isinstance(attempts, int) or attempts < 0:
+        attempts = 0
+    answer_id = next(
+        (identity for identity, item in reversed(records) if extract_assistant_text(item)), ""
+    )
+    final_digest = hashlib.sha256(latest_final.encode()).hexdigest()
+    continued = (
+        event.get("stop_hook_active") is True
+        or answer_id != state.get("answer_id")
+        or final_digest != state.get("final_digest")
+    )
+    status = audit_status(latest_final)
+    if same_scope and attempts and continued and status:
+        if status == "已完成所有任务" and ENABLE_SESSION_GOAL:
+            clear_session_goal(current_session_key)
+        state["pending_plan_docs"] = bool(state.get("pending_plan_docs") and status != "已完成所有任务")
+        state["status"] = status
+        save_state(audit_key, state)
+        return allow_response()
 
-    print(json.dumps(allow_response(), ensure_ascii=False))
+    if attempts >= MAX_AUDIT_ATTEMPTS:
+        return audit_unavailable("连续审计未得到有效结论，停止重复注入以避免循环。")
+    prompt = DOC_AUDIT_RETRY_PROMPT if attempts else DOC_AUDIT_PROMPT
+    if state.get("pending_plan_docs"):
+        prompt = (
+            "此前规划阶段的文档审计尚未完成。请从对话和当前计划核对已确认的需求，"
+            "按当前写入权限同步必要文档；不要把尚未实现的需求写成可用功能。\n\n" + prompt
+        )
+    state.update({
+        "scope": scope, "request_id": request_id, "attempts": attempts + 1,
+        "answer_id": answer_id, "final_digest": final_digest, "status": "pending",
+    })
+    if not save_state(audit_key, state):
+        return audit_unavailable("无法保存本轮审计状态，请检查本地状态目录。")
+    return block_response(prompt_with_goal(prompt, goal_source, goal_text))
+
+
+def main() -> int:
+    print(json.dumps(check_stop(load_stdin()), ensure_ascii=False))
     return 0
 
 

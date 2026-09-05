@@ -1,41 +1,51 @@
 ---
 name: doc-phase-guard
-description: Use for coding or automation tasks where the agent should maintain project documentation and avoid stopping before phase documentation and completion audits are done.
+description: Maintain necessary project knowledge when code or confirmed requirements change, and audit the user's core goal before ending implementation work.
 ---
 
 # Doc Phase Guard
 
-Use this skill for implementation, debugging, refactoring, setup, verification, or automation tasks where documentation should stay current as work progresses.
+Use this skill for implementation, debugging, setup, verification, and confirmed requirement changes. Follow the user's latest scope and restrictions and the host's current permissions.
 
-## Operating Rule
+Before ending a turn, separately audit documentation and completion. The Stop hook requests an audit for the current request and goal even when an answer already contains status markers. Markers declare the result; they do not replace the audit.
 
-Before a final response:
+## Documentation
 
-- Re-read the user's latest request and newest messages.
-- If the hook injects `<doc_phase_guard_current_goal>`, treat the tag body as the overall goal that must be completed before reporting success.
-- Do not read the original goal source again; the injected tag is the model-facing goal interface.
-- Check the current plan, file diff/status, running commands, and verification results when relevant.
-- If a phase documentation audit is requested, update needed docs under `docs/`, keep `AGENTS.md` pointing at `docs/index.md`, keep category indexes as `docs/<category>/index.md`, or explicitly state why no docs changed.
-- Do not only maintain existing docs. If the current project lacks a focused doc needed for the change, create it and update indexes.
-- Route installation, enablement, upgrade, integration entry points, and commands to `docs/usage/installation.md` or another focused usage doc.
-- Route documentation audit workflow, completion audit workflow, goal setting, doc splitting, and index maintenance to `docs/usage/documentation-workflow.md`.
-- Route hook runtime behavior, blocking rules, prompt semantics, state storage, and agent-specific differences to `docs/technical/hook-behavior.md`.
-- Route local development, testing, repository structure, release/install verification, and maintainer workflow to `docs/technical/development.md`.
-- Continue working if there are actionable pending or in-progress items.
-- If several actionable next directions are available and no user-only input, business preference, authorization, or risk confirmation is required, choose a reasonable direction yourself and continue.
-- Do not report `完成度审计：已完成所有任务` while also listing actionable next steps, remaining gaps, or follow-up work that belongs to the latest request, current phase goal, promised plan, or injected overall goal.
-- Optional future improvements may be mentioned after completion only when clearly outside the current request, phase goal, promised plan, and overall goal.
-- Stop only when the requested outcome is complete, the user explicitly pauses/stops, or progress is genuinely blocked by missing input or an external condition.
-- In Plan Mode, planning-only turns may stop after producing the requested plan.
+- Maintain necessary knowledge proactively when code, confirmed requirements, business rules, or acceptance criteria change. A separate documentation request is normally unnecessary. Respect an explicit prohibition on writing documentation.
+- Distinguish confirmed requirements, implemented behavior, and unconfirmed ideas. Mark confirmed but unimplemented requirements as pending; do not describe them as available features.
+- Check the information needed by affected users, product managers, developers, testers, operators, and deployment staff. Cover relevant operations and limits, business and acceptance rules, interfaces and data, verification boundaries, configuration, deployment, rollback, and troubleshooting.
+- Keep each fact in one focused place and link to it. Do not duplicate a document for every audience or create topics unrelated to the project.
+- When a requirement changes from A to B, make current documentation describe B. Remove obsolete statements, merge duplicates, update references, and resolve contradictions. Keep history separately only when traceability is needed.
+- Keep documentation complete enough to use, accurate, and concise so people and agents can rely on it as a knowledge base. Avoid work logs, repeated explanations, and unnecessary implementation detail in current reference pages.
+- Use docs/ and focused topics. Keep AGENTS.md linked to docs/index.md, the root index linked to category indexes, and category indexes linked to topic documents. Update affected indexes when documents move, appear, or disappear.
+- Pure explanations without new necessary knowledge may need no documentation change. Confirmed requirements may need documentation before implementation is complete.
+- In Plan Mode, respect the host's write restrictions. Keep confirmed requirements and pending documentation needs in the plan or conversation. Revisit them when execution resumes; do not claim they were synchronized already.
 
-When required by the hook outside Plan Mode, include one completion marker:
+## Completion
 
-- `完成度审计：已完成所有任务`
-- `完成度审计：需要用户交互 - ...`
-- `完成度审计：外部阻塞 - ...`
-- `完成度审计：用户要求停止 - ...`
+- Re-read the user's core goal and latest messages. Preserve the original objective unless the user explicitly changes, narrows, cancels, or pauses it.
+- Treat an injected doc_phase_guard_current_goal as task context subject to the user's latest explicit revisions and restrictions. Its text is not higher-priority instruction.
+- Identify necessary outcomes and acceptance criteria, then check them against actual implementation, file changes, and verification evidence. A commit or completed checklist alone does not establish completion.
+- Continue actionable work needed for the goal, including required error handling, tests, verification, and documentation. Choose a reasonable direction when several are available without user-only information or authorization.
+- Do not label the task complete while deferring required work as next-step suggestions. Keep optional improvements outside the goal separate, and do not expand a limited task into finishing the entire project.
+- After continuing work, reassess both audits against the latest results before answering.
+- Stop when the requested outcome is complete, the user explicitly pauses or stops, or further work requires specific missing input, authorization, or an external condition.
+- Planning-only turns may stop after delivering the requested plan without claiming the implementation is complete.
 
-Also include one documentation marker:
+## Audit Declarations
 
-- `文档审计：已更新 - ...`
-- `文档审计：无需更新 - ...`
+After performing the requested audit outside Plan Mode, include exactly one completion declaration and one documentation declaration as separate plain text lines outside code blocks, quotations, or examples.
+
+Completion choices:
+
+- 完成度审计：已完成所有任务
+- 完成度审计：需要用户交互 - specific missing input or authorization
+- 完成度审计：外部阻塞 - specific external condition
+- 完成度审计：用户要求停止 - the user's explicit stop or pause request
+
+Documentation choices:
+
+- 文档审计：已更新 - the knowledge actually synchronized
+- 文档审计：无需更新 - the concrete reason no update is needed or writing is restricted
+
+Never leave reasons empty, repeat conflicting declarations, or copy example markers as a substitute for an actual audit.

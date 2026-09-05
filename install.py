@@ -10,9 +10,10 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Iterator
 
 
 ROOT = Path(__file__).resolve().parent
@@ -87,20 +88,51 @@ def copy_file_atomic(source: Path, target: Path, mode: int) -> None:
             pass
 
 
-def copy_codex_plugin(home: Path) -> Path:
-    target = home / "plugins" / PLUGIN_NAME
-    if target.exists():
-        shutil.rmtree(target)
-    shutil.copytree(ROOT / "codex-plugin", target, ignore=COPY_IGNORE)
+@contextmanager
+def replace_directory(
+    source: Path, target: Path, prepare: Callable[[Path], None] | None = None,
+) -> Iterator[Path]:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.is_symlink():
+        raise ValueError(f"refusing to replace symlink directory: {target}")
+    temporary = Path(tempfile.mkdtemp(prefix=f".{target.name}-", dir=target.parent))
+    preserve_previous = False
+    try:
+        staging = temporary / "new"
+        previous = temporary / "previous"
+        shutil.copytree(source, staging, ignore=COPY_IGNORE)
+        if prepare is not None:
+            prepare(staging)
+        had_previous = target.exists()
+        if had_previous:
+            os.replace(target, previous)
+        try:
+            os.replace(staging, target)
+            yield target
+        except BaseException:
+            try:
+                if target.exists():
+                    shutil.rmtree(target)
+                if had_previous:
+                    os.replace(previous, target)
+            except OSError as error:
+                preserve_previous = had_previous
+                raise OSError(f"Rollback failed; previous installation retained at {previous}") from error
+            raise
+    finally:
+        if not preserve_previous:
+            shutil.rmtree(temporary)
+
+
+def prepare_codex_plugin(target: Path) -> None:
     lib = target / "lib"
     lib.mkdir(parents=True, exist_ok=True)
     shutil.copy2(ROOT / "src" / "doc_phase_guard_hook.py", lib / "doc_phase_guard_hook.py")
     (target / "scripts" / "doc_phase_guard_hook.py").chmod(0o755)
     (lib / "doc_phase_guard_hook.py").chmod(0o755)
-    return target
 
 
-def update_personal_marketplace(home: Path) -> Path:
+def personal_marketplace_data(home: Path) -> dict[str, Any]:
     marketplace = home / ".agents" / "plugins" / "marketplace.json"
     data = load_json(
         marketplace,
@@ -123,21 +155,23 @@ def update_personal_marketplace(home: Path) -> Path:
     else:
         plugins.append(entry)
 
-    backup(marketplace)
-    write_json(marketplace, data)
-    return marketplace
+    return data
 
 
 def install_codex(home: Path, skip_codex_add: bool) -> None:
-    target = copy_codex_plugin(home)
-    update_personal_marketplace(home)
+    data = personal_marketplace_data(home)
+    marketplace = home / ".agents" / "plugins" / "marketplace.json"
+    target = home / "plugins" / PLUGIN_NAME
+    with replace_directory(ROOT / "codex-plugin", target, prepare_codex_plugin):
+        backup(marketplace)
+        write_json(marketplace, data)
     print(f"Installed Codex plugin source: {target}")
     if skip_codex_add:
         print("Skipped codex plugin add.")
     elif home != Path.home().resolve():
         print("Custom --home was used; run codex plugin add manually in that environment if needed.")
     elif shutil.which("codex"):
-        subprocess.run(["codex", "plugin", "add", f"{PLUGIN_NAME}@personal"], check=False)
+        subprocess.run(["codex", "plugin", "add", f"{PLUGIN_NAME}@personal"], check=True)
     else:
         print("codex command not found; run this later: codex plugin add doc-phase-guard@personal")
 
@@ -233,9 +267,8 @@ def install_claude(home: Path, scope: str, project_dir: Path) -> None:
     print(f"Installed Claude Code hook in: {settings_path}")
 
     skill_target = claude_skills_dir(scope, project_dir, home) / PLUGIN_NAME
-    if skill_target.exists():
-        shutil.rmtree(skill_target)
-    shutil.copytree(ROOT / "claude" / "skills" / PLUGIN_NAME, skill_target, ignore=COPY_IGNORE)
+    with replace_directory(ROOT / "claude" / "skills" / PLUGIN_NAME, skill_target):
+        pass
     print(f"Installed Claude Code skill in: {skill_target}")
 
 

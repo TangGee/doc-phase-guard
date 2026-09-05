@@ -4,9 +4,14 @@
 from __future__ import annotations
 
 import json
+import contextlib
+import importlib.util
+import io
+import os
 import subprocess
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -109,14 +114,41 @@ def main() -> int:
         assert json.loads(hook_result.stdout)["suppressOutput"] is True
 
         plugin = home / "plugins" / "doc-phase-guard"
+        configured_command = read_json(plugin / "hooks" / "hooks.json")["hooks"]["Stop"][0]["hooks"][0]["command"]
         wrapper_result = subprocess.run(
-            [str(plugin / "scripts" / "doc_phase_guard_hook.py")],
+            ["sh", "-c", configured_command],
             input=json.dumps({"hook_event_name": "Other"}),
             text=True,
             capture_output=True,
             check=True,
+            env={**os.environ, "PLUGIN_ROOT": str(plugin)},
         )
         assert json.loads(wrapper_result.stdout)["suppressOutput"] is True
+
+        for command in (configured_command, commands[0]):
+            runtime_env = {
+                key: value for key, value in os.environ.items()
+                if not key.startswith("DOC_PHASE_GUARD_")
+            }
+            runtime_env.update({
+                "PLUGIN_ROOT": str(plugin),
+                "DOC_PHASE_GUARD_STATE_DIR": str(home / ("state-codex" if command == configured_command else "state-claude")),
+            })
+            event = {
+                "hook_event_name": "Stop", "session_id": "installed-test", "cwd": str(home),
+                "last_assistant_message": "完成度审计：已完成所有任务\n文档审计：无需更新 - 内部测试。",
+            }
+            first = subprocess.run(
+                ["sh", "-c", command], input=json.dumps(event), text=True,
+                capture_output=True, check=True, env=runtime_env,
+            )
+            assert json.loads(first.stdout)["decision"] == "block"
+            event["stop_hook_active"] = True
+            second = subprocess.run(
+                ["sh", "-c", command], input=json.dumps(event), text=True,
+                capture_output=True, check=True, env=runtime_env,
+            )
+            assert json.loads(second.stdout)["suppressOutput"] is True
 
         marketplace = read_json(home / ".agents" / "plugins" / "marketplace.json")
         matching_plugins = [
@@ -179,6 +211,74 @@ def main() -> int:
             entry.get("name") == "doc-phase-guard"
             for entry in read_json(marketplace_target)["plugins"]
         )
+
+        spec = importlib.util.spec_from_file_location("guard_installer", INSTALLER)
+        installer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(installer)
+        stable_marker = plugin / "old-version-marker"
+        stable_marker.write_text("old version", encoding="utf-8")
+        marketplace_file = home / ".agents" / "plugins" / "marketplace.json"
+        original_marketplace = marketplace_file.read_bytes()
+
+        for invalid in ("not json", '{"plugins": {}}'):
+            marketplace_file.write_text(invalid, encoding="utf-8")
+            try:
+                installer.install_codex(home, True)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("Invalid marketplace must fail before replacement")
+            assert stable_marker.read_text() == "old version"
+            assert marketplace_file.read_text() == invalid
+        marketplace_file.write_bytes(original_marketplace)
+
+        for operation in ("copytree", "write_json"):
+            owner = installer.shutil if operation == "copytree" else installer
+            with patch.object(owner, operation, side_effect=OSError("simulated failure")):
+                try:
+                    installer.install_codex(home, True)
+                except OSError:
+                    pass
+                else:
+                    raise AssertionError("Installation failure must propagate")
+            assert stable_marker.read_text() == "old version"
+            assert marketplace_file.read_bytes() == original_marketplace
+
+        original_replace = installer.os.replace
+
+        def fail_restore(source, destination):
+            if Path(source).name == "previous":
+                raise OSError("simulated rollback failure")
+            return original_replace(source, destination)
+
+        with (
+            patch.object(installer, "write_json", side_effect=OSError("simulated config failure")),
+            patch.object(installer.os, "replace", side_effect=fail_restore),
+        ):
+            try:
+                installer.install_codex(home, True)
+            except OSError as error:
+                assert "previous installation retained" in str(error)
+            else:
+                raise AssertionError("Rollback failure must retain recovery files")
+        retained = list(plugin.parent.glob(".doc-phase-guard-*/previous/old-version-marker"))
+        assert len(retained) == 1
+        assert retained[0].read_text() == "old version"
+        original_replace(retained[0].parent, plugin)
+
+        with (
+            patch.object(installer.Path, "home", return_value=home),
+            patch.object(installer.shutil, "which", return_value="/fake/codex"),
+            patch.object(installer.subprocess, "run", side_effect=subprocess.CalledProcessError(7, ["codex"])) as run,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            try:
+                installer.install_codex(home, False)
+            except subprocess.CalledProcessError as error:
+                assert error.returncode == 7
+            else:
+                raise AssertionError("Codex registration failure must propagate")
+            assert run.call_args.kwargs["check"] is True
 
     print("ok")
     return 0
