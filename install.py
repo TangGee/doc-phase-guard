@@ -207,27 +207,28 @@ def is_doc_phase_guard_hook(command: Any) -> bool:
     return Path(tokens[1]).name == "doc_phase_guard_hook.py"
 
 
-def merge_stop_hook(settings: dict[str, Any], command: str) -> dict[str, Any]:
+def merge_hook(settings: dict[str, Any], event_name: str, command: str) -> dict[str, Any]:
     hooks = settings.setdefault("hooks", {})
     if not isinstance(hooks, dict):
         raise ValueError("Claude settings field hooks must be an object")
-    stop_hooks = hooks.setdefault("Stop", [])
-    if not isinstance(stop_hooks, list):
-        raise ValueError("Claude settings field hooks.Stop must be an array")
+    event_hooks = hooks.setdefault(event_name, [])
+    if not isinstance(event_hooks, list):
+        raise ValueError(f"Claude settings field hooks.{event_name} must be an array")
 
     new_entry = {
-        "matcher": "",
         "hooks": [{"type": "command", "command": command}],
     }
+    if event_name == "Stop":
+        new_entry["matcher"] = ""
 
-    cleaned_stop_hooks = []
-    for entry in stop_hooks:
+    cleaned_hooks = []
+    for entry in event_hooks:
         if not isinstance(entry, dict):
-            cleaned_stop_hooks.append(entry)
+            cleaned_hooks.append(entry)
             continue
         entry_hooks = entry.get("hooks", [])
         if not isinstance(entry_hooks, list):
-            cleaned_stop_hooks.append(entry)
+            cleaned_hooks.append(entry)
             continue
         removed_guard = False
         kept_hooks = []
@@ -237,14 +238,14 @@ def merge_stop_hook(settings: dict[str, Any], command: str) -> dict[str, Any]:
             else:
                 kept_hooks.append(hook)
         if not removed_guard:
-            cleaned_stop_hooks.append(entry)
+            cleaned_hooks.append(entry)
             continue
         if kept_hooks:
             next_entry = dict(entry)
             next_entry["hooks"] = kept_hooks
-            cleaned_stop_hooks.append(next_entry)
-    stop_hooks[:] = cleaned_stop_hooks
-    stop_hooks.append(new_entry)
+            cleaned_hooks.append(next_entry)
+    event_hooks[:] = cleaned_hooks
+    event_hooks.append(new_entry)
     return settings
 
 
@@ -259,17 +260,23 @@ def install_claude(home: Path, scope: str, project_dir: Path) -> None:
         "DOC_PHASE_GUARD_AGENT_DOC_FILE=CLAUDE.md "
         f"python3 {shlex.quote(str(runtime))}"
     )
-    merged_settings = merge_stop_hook(settings, command)
+    for event_name in ("Stop", "SessionStart"):
+        merge_hook(settings, event_name, command)
 
     backup(settings_path)
     copy_file_atomic(ROOT / "src" / "doc_phase_guard_hook.py", runtime, 0o755)
-    write_json(settings_path, merged_settings)
-    print(f"Installed Claude Code hook in: {settings_path}")
+    write_json(settings_path, settings)
+    print(f"Installed Claude Code SessionStart and Stop hooks in: {settings_path}")
 
-    skill_target = claude_skills_dir(scope, project_dir, home) / PLUGIN_NAME
-    with replace_directory(ROOT / "claude" / "skills" / PLUGIN_NAME, skill_target):
-        pass
-    print(f"Installed Claude Code skill in: {skill_target}")
+    skill_sources = (
+        ROOT / "claude" / "skills" / PLUGIN_NAME,
+        ROOT / "codex-plugin" / "skills" / f"{PLUGIN_NAME}-init",
+    )
+    for source in skill_sources:
+        skill_target = claude_skills_dir(scope, project_dir, home) / source.name
+        with replace_directory(source, skill_target):
+            pass
+        print(f"Installed Claude Code skill in: {skill_target}")
 
 
 def parse_args() -> argparse.Namespace:

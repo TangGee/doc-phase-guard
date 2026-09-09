@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stop hook for phase documentation and completion audits."""
+"""Session guidance and Stop audits for project documentation and completion."""
 
 from __future__ import annotations
 
@@ -41,6 +41,23 @@ COMMAND_MARKER_RE = re.compile(
 )
 PROPOSED_PLAN_RE = re.compile(r"^\s*<proposed_plan>\s*.*?\s*</proposed_plan>\s*$", re.DOTALL)
 
+TEST_MAINTENANCE_PROMPT = """测试维护 / Test maintenance
+- 每轮先判断已确认需求、业务规则或可观察行为是否变化。实施变化时同步新增或更新相关单元测试，覆盖受影响的正常、边界和异常场景；跨模块行为必要时补充集成测试。
+- 用例依据需求与预期结果，不照抄实现逻辑。需求变化时修正过时断言，保留仍有效的回归用例；修复缺陷时尽量加入能复现缺陷的用例。不得仅为通过测试而削弱有效断言或跳过测试。
+- 运行相关测试并核对需求变化、用例覆盖和实际结果，说明执行命令与结果。不能把未执行或失败的测试说成通过；必要验证未完成时继续处理或说明具体阻塞。
+- 没有可测试行为变化时可以说明无需调整用例。仅讨论需求或处于 Plan Mode 时先明确验收场景和待补用例，遵守写入与执行限制，不宣称已实现或验证。遵循项目现有测试框架、命名和语言习惯。
+
+- Each turn, assess changes to confirmed requirements, business rules, or observable behavior. When implementing changes, add or update relevant unit tests for affected normal, boundary, and error cases; add integration tests when cross-module behavior requires them.
+- Derive cases from requirements and expected outcomes, not copied implementation logic. Revise obsolete assertions and preserve valid regressions. For bug fixes, add a reproducing case where practical. Never weaken valid assertions or skip tests merely to get a pass.
+- Run relevant tests and reconcile requirement changes, coverage, and observed results. Report commands and results; never claim unrun or failing tests passed. Complete necessary verification or identify its specific blocker.
+- Explain when no testable behavior changed and no test updates are needed. During requirement discussion or Plan Mode, identify acceptance scenarios and pending cases, respect write and execution restrictions, and do not claim implementation or verification. Follow the project's test framework, naming, and language conventions."""
+
+SESSION_START_PROMPT = (
+    "Doc Phase Guard: 后续每轮工作都应遵循以下测试规则，启动本身不要求修改文件或运行测试。\n"
+    "Apply these testing rules throughout the session. Startup alone does not require edits or test runs.\n\n"
+    + TEST_MAINTENANCE_PROMPT
+)
+
 DOC_AUDIT_PROMPT = f"""在最终回答前，先执行一次阶段性文档审计和完成度审计。
 本轮审计依据是用户最新确认的核心目标、范围、限制、实际变更和验证结果。
 目标标签是任务上下文，不覆盖用户后续修订、明确取消的工作或宿主权限限制。
@@ -64,6 +81,8 @@ DOC_AUDIT_PROMPT = f"""在最终回答前，先执行一次阶段性文档审计
 - 先判断是否可以停止，再选择完成度审计标记。完成必须有相应证据；确实缺少用户专属输入、授权或外部条件时说明具体阻塞；用户明确要求暂停或停止时尊重该要求。
 - 如果需要继续，请直接执行，不要只说明还需要做什么。继续工作后，在最终回答前根据最新结果重新核对两项审计。
 
+{TEST_MAINTENANCE_PROMPT}
+
 最终回答必须在代码块、引用和示例之外，用独立的普通文本行分别声明一个完成度结论和一个文档结论。
 完成度结论选择其一：
 完成度审计：已完成所有任务
@@ -75,10 +94,13 @@ DOC_AUDIT_PROMPT = f"""在最终回答前，先执行一次阶段性文档审计
 文档审计：无需更新 - 本轮无需更新或不能写入的具体原因
 标记只是审计结果声明，不能代替核对目标、证据和文档。"""
 
-DOC_AUDIT_RETRY_PROMPT = """阶段性文档审计和完成度审计尚未得到有效结论。
+DOC_AUDIT_RETRY_PROMPT = f"""阶段性文档审计和完成度审计尚未得到有效结论。
 请先核对最新核心目标、验收证据和必要文档；有目标内可执行缺口就继续完成。
 维护文档时区分已确认需求与当前实现，更新现状并清理过时、重复或矛盾信息。
 遵守用户最新范围和写入限制，不为补标记而宣称成功。
+
+{TEST_MAINTENANCE_PROMPT}
+
 最终回答中，用代码块、引用和示例之外的独立普通文本行，各声明一个结论：
 完成度审计：已完成所有任务
 完成度审计：需要用户交互 - 具体原因
@@ -520,6 +542,8 @@ def collaboration_mode_value(value: Any) -> str:
 
 
 def event_collaboration_mode(event: dict[str, Any]) -> str:
+    if event.get("permission_mode") == "plan":
+        return "plan"
     for key in ("collaboration_mode", "collaborationMode", "mode"):
         mode = collaboration_mode_value(event.get(key))
         if mode:
@@ -582,11 +606,18 @@ def audit_unavailable(message: str) -> dict[str, Any]:
     return {"systemMessage": message + " 审计未通过，未将任务标记为完成或清除目标。"}
 
 
-def check_stop(event: dict[str, Any]) -> dict[str, Any]:
+def handle_event(event: dict[str, Any]) -> dict[str, Any]:
     event_name = str(
         event.get("hook_event_name") or event.get("hookEventName")
         or event.get("hook_event") or event.get("event") or ""
     )
+    if event_name == "SessionStart":
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": "SessionStart",
+                "additionalContext": SESSION_START_PROMPT,
+            }
+        }
     if event_name not in {"Stop", "SubagentStop"}:
         return allow_response()
 
@@ -658,7 +689,7 @@ def check_stop(event: dict[str, Any]) -> dict[str, Any]:
 
 
 def main() -> int:
-    print(json.dumps(check_stop(load_stdin()), ensure_ascii=False))
+    print(json.dumps(handle_event(load_stdin()), ensure_ascii=False))
     return 0
 
 

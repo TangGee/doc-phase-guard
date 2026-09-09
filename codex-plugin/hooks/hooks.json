@@ -1,5 +1,15 @@
 {
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$PLUGIN_ROOT/scripts/doc_phase_guard_hook.py\""
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "matcher": ".*",

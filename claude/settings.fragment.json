@@ -1,5 +1,15 @@
 {
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "DOC_PHASE_GUARD_ENABLE_SESSION_GOAL=1 DOC_PHASE_GUARD_AGENT_DOC_FILE=CLAUDE.md python3 ~/.doc-phase-guard/doc_phase_guard_hook.py"
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "matcher": "",

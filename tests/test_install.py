@@ -25,9 +25,9 @@ def read_json(path: Path) -> dict:
     return value
 
 
-def guard_commands(settings: dict) -> list[str]:
+def guard_commands(settings: dict, event_name: str = "Stop") -> list[str]:
     commands: list[str] = []
-    for entry in settings.get("hooks", {}).get("Stop", []):
+    for entry in settings.get("hooks", {}).get(event_name, []):
         if not isinstance(entry, dict):
             continue
         for hook in entry.get("hooks", []):
@@ -67,6 +67,15 @@ def main() -> int:
             json.dumps(
                 {
                     "hooks": {
+                        "SessionStart": [
+                            {
+                                "matcher": "resume",
+                                "hooks": [
+                                    {"type": "command", "command": "python3 keep_session.py"},
+                                    {"type": "command", "command": "python3 /old/doc_phase_guard_hook.py"},
+                                ],
+                            },
+                        ],
                         "Stop": [
                             {
                                 "matcher": "",
@@ -98,6 +107,13 @@ def main() -> int:
         assert len(list(settings_path.parent.glob("settings.json.bak.*"))) == 2
         commands = guard_commands(settings)
         assert len(commands) == 1
+        session_commands = guard_commands(settings, "SessionStart")
+        assert len(session_commands) == 1
+        assert settings["hooks"]["SessionStart"][0] == {
+            "matcher": "resume",
+            "hooks": [{"type": "command", "command": "python3 keep_session.py"}],
+        }
+        assert "matcher" not in settings["hooks"]["SessionStart"][-1]
         assert "/old/doc_phase_guard_hook.py" not in json.dumps(settings)
         assert "python3 keep_me.py" in json.dumps(settings)
         assert "python3 keep_me.py doc_phase_guard_hook.py" in json.dumps(settings)
@@ -124,6 +140,25 @@ def main() -> int:
             env={**os.environ, "PLUGIN_ROOT": str(plugin)},
         )
         assert json.loads(wrapper_result.stdout)["suppressOutput"] is True
+
+        codex_start_entries = read_json(plugin / "hooks" / "hooks.json")["hooks"]["SessionStart"]
+        assert len(codex_start_entries) == 1
+        assert "matcher" not in codex_start_entries[0]
+        codex_start = codex_start_entries[0]["hooks"][0]["command"]
+        for command in (codex_start, session_commands[0]):
+            start_state = home / "startup-state"
+            for source in ("startup", "resume", "clear", "compact"):
+                start = subprocess.run(
+                    ["sh", "-c", command],
+                    input=json.dumps({"hook_event_name": "SessionStart", "source": source}),
+                    text=True, capture_output=True, check=True,
+                    env={**os.environ, "PLUGIN_ROOT": str(plugin), "DOC_PHASE_GUARD_STATE_DIR": str(start_state)},
+                )
+                context = json.loads(start.stdout)["hookSpecificOutput"]
+                assert context["hookEventName"] == "SessionStart"
+                assert "unit tests" in context["additionalContext"]
+                assert "单元测试" in context["additionalContext"]
+                assert not start_state.exists()
 
         for command in (configured_command, commands[0]):
             runtime_env = {
@@ -158,9 +193,15 @@ def main() -> int:
         ]
         assert len(matching_plugins) == 1
         assert (home / ".claude" / "skills" / "doc-phase-guard" / "SKILL.md").is_file()
+        init_source = ROOT / "codex-plugin" / "skills" / "doc-phase-guard-init" / "SKILL.md"
+        for init_target in (
+            plugin / "skills" / "doc-phase-guard-init" / "SKILL.md",
+            home / ".claude" / "skills" / "doc-phase-guard-init" / "SKILL.md",
+        ):
+            assert init_target.read_bytes() == init_source.read_bytes()
         assert len(list((home / ".agents" / "plugins").glob("marketplace.json.bak.*"))) == 1
 
-        for invalid_settings in ("not json", '{"hooks": {"Stop": {}}}'):
+        for invalid_settings in ("not json", '{"hooks": {"Stop": {}}}', '{"hooks": {"SessionStart": {}}}'):
             failed_home = Path(tmp) / f"failed-{len(invalid_settings)}"
             failed_settings = failed_home / ".claude" / "settings.json"
             failed_settings.parent.mkdir(parents=True)
@@ -211,6 +252,26 @@ def main() -> int:
             entry.get("name") == "doc-phase-guard"
             for entry in read_json(marketplace_target)["plugins"]
         )
+
+        for scope in ("project", "local"):
+            project = Path(tmp) / (scope + " project")
+            custom_skill = project / ".claude" / "skills" / "keep-existing" / "SKILL.md"
+            custom_skill.parent.mkdir(parents=True)
+            custom_skill.write_text("Existing project skill\n", encoding="utf-8")
+            for _ in range(2):
+                subprocess.run(
+                    [
+                        "python3", str(INSTALLER), "--target", "claude", "--home", str(home),
+                        "--claude-scope", scope, "--project-dir", str(project),
+                    ],
+                    check=True, text=True, capture_output=True,
+                )
+            filename = "settings.json" if scope == "project" else "settings.local.json"
+            scoped_settings = read_json(project / ".claude" / filename)
+            assert len(guard_commands(scoped_settings, "SessionStart")) == 1
+            assert len(guard_commands(scoped_settings)) == 1
+            assert custom_skill.read_text() == "Existing project skill\n"
+            assert (project / ".claude" / "skills" / "doc-phase-guard-init" / "SKILL.md").read_bytes() == init_source.read_bytes()
 
         spec = importlib.util.spec_from_file_location("guard_installer", INSTALLER)
         installer = importlib.util.module_from_spec(spec)

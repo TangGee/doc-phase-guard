@@ -76,6 +76,65 @@ class HookTests(unittest.TestCase):
         self.append(msg('user', '<hook_prompt>' + result['reason'] + '</hook_prompt>'))
         return result
 
+    def test_session_start_provides_bilingual_context_without_writes(self) -> None:
+        for claude in (False, True):
+            for source in ('startup', 'resume', 'clear', 'compact', 'fork'):
+                with self.subTest(claude=claude, source=source):
+                    before = self.transcript.read_bytes()
+                    result = self.run_hook(claude=claude, hook_event_name='SessionStart', source=source)
+                    self.assertNotIn('decision', result)
+                    context = result['hookSpecificOutput']
+                    self.assertEqual(context['hookEventName'], 'SessionStart')
+                    self.assertIn('单元测试', context['additionalContext'])
+                    self.assertIn('unit tests', context['additionalContext'])
+                    self.assertIn('Plan Mode', context['additionalContext'])
+                    self.assertNotIn('完成度审计：', context['additionalContext'])
+                    self.assertFalse(self.state.exists())
+                    self.assertEqual(list(self.workspace.iterdir()), [])
+                    self.assertEqual(self.transcript.read_bytes(), before)
+
+    def test_session_start_does_not_read_transcript_or_clear_saved_goal(self) -> None:
+        self.append(msg('user', '/doc-phase-guard 保留当前目标。'))
+        self.begin_audit(claude=True)
+        state_before = {path.name: path.read_bytes() for path in self.state.iterdir()}
+        fifo = self.base / 'unreadable-transcript'
+        os.mkfifo(fifo)
+        result = self.run_hook(
+            claude=True, hook_event_name='SessionStart', source='compact',
+            transcript_path=str(fifo), collaboration_mode={'mode': 'plan'},
+        )
+        self.assertIn('additionalContext', result['hookSpecificOutput'])
+        self.assertEqual({path.name: path.read_bytes() for path in self.state.iterdir()}, state_before)
+
+    def test_session_start_does_not_satisfy_stop_audit(self) -> None:
+        self.run_hook(hook_event_name='SessionStart', source='startup')
+        self.append(msg('assistant', COMPLETE))
+        first = self.run_hook()
+        self.assertEqual(first['decision'], 'block')
+        self.assertIn('单元测试', first['reason'])
+        self.assertIn('unit tests', first['reason'])
+        self.append(msg('user', '<hook_prompt>' + first['reason'] + '</hook_prompt>'))
+        self.append(msg('assistant', '继续核对测试。'))
+        retry = self.run_hook()
+        self.assertEqual(retry['decision'], 'block')
+        self.assertIn('单元测试', retry['reason'])
+        self.assertIn('unit tests', retry['reason'])
+        self.append(msg('assistant', COMPLETE))
+        self.assertTrue(self.run_hook()['suppressOutput'])
+
+    def test_plan_permission_does_not_force_execution_audit(self) -> None:
+        self.append(msg('assistant', '仅确认验收场景和待补测试。'))
+        for claude in (False, True):
+            with self.subTest(claude=claude):
+                self.assertTrue(self.run_hook(claude=claude, permission_mode='plan')['suppressOutput'])
+
+    def test_initialization_command_is_not_a_session_goal_command(self) -> None:
+        self.append(msg('user', '/doc-phase-guard 保留项目目标。'))
+        self.begin_audit(claude=True)
+        self.append(msg('user', '/doc-phase-guard-init 只初始化使用文档。'), msg('assistant', '开始核对文档。'))
+        self.run_hook(claude=True)
+        self.assertEqual(self.goal(), '保留项目目标。')
+
     def test_initial_markers_do_not_skip_goal_reminder(self) -> None:
         (self.workspace / 'AGENT_GOAL.md').write_text('必须完成登录和退出。', encoding='utf-8')
         result = self.begin_audit(answer=COMPLETE)

@@ -1,6 +1,6 @@
 ---
 name: doc-phase-guard
-description: Maintain necessary project knowledge when code or confirmed requirements change, and audit the user's core goal before ending implementation work.
+description: Maintain project documentation and relevant tests when code or confirmed requirements change, and audit the user's core goal before ending implementation work.
 ---
 
 # Doc Phase Guard
@@ -8,6 +8,17 @@ description: Maintain necessary project knowledge when code or confirmed require
 Use this skill for implementation, debugging, setup, verification, and confirmed requirement changes. Follow the user's latest scope and restrictions and the host's current permissions.
 
 Before ending a turn, separately audit documentation and completion. The Stop hook requests an audit for the current request and goal even when an answer already contains status markers. Markers declare the result; they do not replace the audit.
+
+For a user-requested documentation baseline in an existing project, use the separate `doc-phase-guard-init` skill. Ordinary implementation and session startup do not automatically initialize all project documentation.
+
+## Test Maintenance
+
+SessionStart supplies brief Chinese and English testing guidance when a session starts, resumes, clears, or compacts. Apply it throughout later turns. Startup alone does not require edits or test execution. The Stop audit checks testing as part of completion without adding a separate test marker.
+
+- Each turn, assess changes to confirmed requirements, business rules, or observable behavior. When implementing changes, add or update relevant unit tests for affected normal, boundary, and error cases. Use integration tests when cross-module behavior requires them.
+- Derive cases from requirements and expected outcomes, not copied implementation logic. Revise obsolete assertions while preserving valid regressions. For bug fixes, add a reproducing case where practical. Never weaken valid assertions or skip tests merely to get a pass.
+- Run relevant tests and reconcile requirement changes, coverage, and observed results. Report commands and results. Never claim unrun or failing tests passed; complete necessary verification or identify its specific blocker.
+- Explain when no testable behavior changed and no test updates are needed. During requirement discussion or Plan Mode, identify acceptance scenarios and pending cases, respect write and execution restrictions, and do not claim implementation or verification. Follow the project's existing framework, naming, and language conventions.
 
 ## Documentation
 
