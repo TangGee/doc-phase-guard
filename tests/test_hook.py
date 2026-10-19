@@ -16,8 +16,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 HOOK = ROOT / 'src' / 'doc_phase_guard_hook.py'
 TWO_AUDITS = '完成度审计：已完成所有任务\n文档审计：无需更新 - 本轮只做内部验证。'
-TEST_PASSED = '测试审计：已通过 - tests/test_login.py 覆盖登录与退出，python3 -m unittest tests.test_login，3 项通过。'
-COMPLETE = TWO_AUDITS + '\n' + TEST_PASSED
+TEST_REVIEWED = '测试审计：已核查 - tests/test_login.py 覆盖登录、退出及会话过期，已补齐边界断言，本轮未运行测试。'
+COMPLETE = TWO_AUDITS + '\n' + TEST_REVIEWED
 
 
 def msg(role: str, text: str) -> dict:
@@ -155,21 +155,23 @@ class HookTests(unittest.TestCase):
         self.append(msg('user', '/doc-phase-guard 完成必要测试。'))
         invalid = (
             '',
-            '测试审计：已通过',
-            '测试审计：已通过 -',
-            '测试审计：已通过 - ...',
-            '测试审计：已通过 - <原因>',
-            '测试审计：已通过 - <evidence>',
-            '测试审计：无需执行 - <reason>',
+            '测试审计：已核查',
+            '测试审计：已核查 -',
+            '测试审计：已核查 - ...',
+            '测试审计：已核查 - <原因>',
+            '测试审计：已核查 - <evidence>',
+            '测试审计：无需更新 - <reason>',
+            '测试审计：已通过 - python3 -m unittest 全部通过，未核对需求覆盖。',
+            '测试审计：无需执行 - 本轮没有运行测试。',
             '测试审计：通过 - unit tests passed',
             '测试审计：未完成 - 未补齐边界用例。',
-            '```text\n' + TEST_PASSED + '\n```',
-            '~~~text\n' + TEST_PASSED + '\n~~~',
-            '> ' + TEST_PASSED,
-            '    ' + TEST_PASSED,
-            '- ' + TEST_PASSED,
-            TEST_PASSED + '\n' + TEST_PASSED,
-            TEST_PASSED + '\n测试审计：未完成 - 仍有失败。',
+            '```text\n' + TEST_REVIEWED + '\n```',
+            '~~~text\n' + TEST_REVIEWED + '\n~~~',
+            '> ' + TEST_REVIEWED,
+            '    ' + TEST_REVIEWED,
+            '- ' + TEST_REVIEWED,
+            TEST_REVIEWED + '\n' + TEST_REVIEWED,
+            TEST_REVIEWED + '\n测试审计：未完成 - 仍缺少过期会话用例。',
         )
         for index, declaration in enumerate(invalid):
             with self.subTest(declaration=declaration):
@@ -179,11 +181,12 @@ class HookTests(unittest.TestCase):
                 self.assertEqual(self.run_hook(claude=True)['decision'], 'block')
                 self.assertEqual(self.goal(), '完成必要测试。')
 
-    def test_no_run_and_english_evidence_are_accepted(self) -> None:
+    def test_case_review_without_execution_and_english_evidence_are_accepted(self) -> None:
         for declaration in (
-            '测试审计：无需执行 - 仅讨论验收条件，已列出待维护的过期会话用例，未实施功能。',
-            '测试审计: 已通过 - tests/test_login.py; python3 -m unittest tests.test_login; 3 passed.',
-            '测试审计: 无需执行 - Explanation only; existing tests cover unchanged behavior; no case updates needed.',
+            TEST_REVIEWED,
+            '测试审计：无需更新 - 本轮仅解释既有验收条件，现有用例已覆盖会话过期，无需修改。',
+            '测试审计: 已核查 - tests/test_login.py covers login, logout, and expiry; boundary assertions updated; tests not run.',
+            '测试审计: 无需更新 - Explanation only; existing tests cover unchanged behavior; no case updates needed.',
         ):
             with self.subTest(declaration=declaration):
                 self.append(msg('user', declaration))
@@ -191,10 +194,36 @@ class HookTests(unittest.TestCase):
                 self.append(msg('assistant', TWO_AUDITS + '\n' + declaration))
                 self.assertTrue(self.run_hook()['suppressOutput'])
 
+    def test_review_complete_with_execution_blocked_preserves_goal(self) -> None:
+        self.append(msg('user', '/doc-phase-guard 修复登录并运行相关回归。'))
+        self.begin_audit(claude=True)
+        self.append(msg('assistant', (
+            '完成度审计：外部阻塞 - 本轮要求执行的回归测试缺少依赖。\n'
+            '文档审计：无需更新 - 需求未改变。\n' + TEST_REVIEWED
+        )))
+        self.assertTrue(self.run_hook(claude=True)['suppressOutput'])
+        self.assertEqual(self.goal(), '修复登录并运行相关回归。')
+
+    def test_previous_test_policy_state_requires_new_review(self) -> None:
+        self.begin_audit()
+        path = next(self.state.glob('*.json'))
+        state = json.loads(path.read_text())
+        state['scope'] = hashlib.sha256(
+            json.dumps([2, state['request_id'], '', ''], ensure_ascii=False).encode()
+        ).hexdigest()
+        state['attempts'] = 3
+        state['status'] = '已完成所有任务'
+        path.write_text(json.dumps(state))
+        self.append(msg('assistant', TWO_AUDITS + '\n测试审计：已通过 - 测试全部通过。'))
+        result = self.run_hook(stop_hook_active=True)
+        self.assertEqual(result['decision'], 'block')
+        self.assertIn('测试审计：已核查', result['reason'])
+        self.assertEqual(json.loads(path.read_text())['attempts'], 1)
+
     def test_test_status_and_completion_combinations(self) -> None:
         self.append(msg('user', '/doc-phase-guard 测试通过后再完成目标。'))
         for completion in ('已完成所有任务', '需要用户交互', '外部阻塞', '用户要求停止'):
-            for testing in ('已通过', '无需执行', '未完成'):
+            for testing in ('已核查', '无需更新', '未完成'):
                 with self.subTest(completion=completion, testing=testing):
                     goal = f'核对组合 {completion} {testing}'
                     self.append(msg('user', '/doc-phase-guard ' + goal))
@@ -203,7 +232,7 @@ class HookTests(unittest.TestCase):
                     self.append(msg('assistant', (
                         f'完成度审计：{completion}{reason}\n'
                         '文档审计：无需更新 - 未改变文档范围。\n'
-                        f'测试审计：{testing} - 具体执行结果或无需执行的依据。'
+                        f'测试审计：{testing} - 具体用例覆盖范围及维护结论。'
                     )))
                     result = self.run_hook(claude=True)
                     if completion == '已完成所有任务' and testing == '未完成':
@@ -213,15 +242,15 @@ class HookTests(unittest.TestCase):
                         self.assertTrue(result.get('suppressOutput'))
                         self.assertEqual(self.goal(), '' if completion == '已完成所有任务' else goal)
 
-    def test_failed_test_audit_retry_limit_preserves_goal(self) -> None:
-        self.append(msg('user', '/doc-phase-guard 修复单元测试失败。'))
+    def test_incomplete_case_review_retry_limit_preserves_goal(self) -> None:
+        self.append(msg('user', '/doc-phase-guard 补齐过期会话用例。'))
         self.begin_audit(claude=True)
         for _ in range(2):
-            self.append(msg('assistant', TWO_AUDITS + '\n测试审计：未完成 - python3 -m unittest 有 1 项失败。'))
+            self.append(msg('assistant', TWO_AUDITS + '\n测试审计：未完成 - 缺少过期会话断言。'))
             self.assertEqual(self.run_hook(claude=True)['decision'], 'block')
         result = self.run_hook(claude=True)
         self.assertIn('审计未通过', result['systemMessage'])
-        self.assertEqual(self.goal(), '修复单元测试失败。')
+        self.assertEqual(self.goal(), '补齐过期会话用例。')
 
     def test_policy_upgrade_reaudits_old_exhausted_state(self) -> None:
         self.begin_audit()
@@ -247,9 +276,9 @@ class HookTests(unittest.TestCase):
         self.assertEqual(first['decision'], 'block')
         self.assertIn('此前规划阶段的测试审计尚未完成', first['reason'])
         self.append(msg('user', '<hook_prompt>' + first['reason'] + '</hook_prompt>'))
-        self.append(msg('assistant', '完成度审计：外部阻塞 - 缺少测试依赖。\n文档审计：无需更新 - 只验证环境。\n测试审计：未完成 - 依赖不可用。'))
+        self.append(msg('assistant', '完成度审计：外部阻塞 - 测试源码不可访问。\n文档审计：无需更新 - 未改变需求。\n测试审计：未完成 - 无法核对现有用例。'))
         self.assertTrue(self.run_hook()['suppressOutput'])
-        self.append(msg('user', '依赖已提供，继续。'), msg('assistant', COMPLETE))
+        self.append(msg('user', '测试源码已提供，继续。'), msg('assistant', COMPLETE))
         result = self.run_hook()
         self.assertIn('此前规划阶段的测试审计尚未完成', result['reason'])
         self.append(msg('user', '<hook_prompt>' + result['reason'] + '</hook_prompt>'), msg('assistant', COMPLETE))
@@ -319,8 +348,8 @@ class HookTests(unittest.TestCase):
             '    ' + COMPLETE.replace('\n', '\n    '),
             COMPLETE + '\n完成度审计：外部阻塞 - 权限不足。',
             COMPLETE + '\n文档审计：已更新 - 更新说明。',
-            '完成度审计：已完成所有任务\n文档审计：无需更新 -\n' + TEST_PASSED,
-            '完成度审计：已完成所有任务\n文档审计：无需更新 - <原因>\n' + TEST_PASSED,
+            '完成度审计：已完成所有任务\n文档审计：无需更新 -\n' + TEST_REVIEWED,
+            '完成度审计：已完成所有任务\n文档审计：无需更新 - <原因>\n' + TEST_REVIEWED,
         ]
         for index, answer in enumerate(examples):
             with self.subTest(answer=answer):
@@ -340,7 +369,7 @@ class HookTests(unittest.TestCase):
         for status in ('需要用户交互', '外部阻塞', '用户要求停止'):
             self.append(msg('user', '继续核对 ' + status))
             self.begin_audit(claude=True)
-            self.append(msg('assistant', f'完成度审计：{status} - 具体缺少条件。\n文档审计：无需更新 - 未发生变更。\n测试审计：未完成 - 测试环境尚不可用。'))
+            self.append(msg('assistant', f'完成度审计：{status} - 具体缺少条件。\n文档审计：无需更新 - 未发生变更。\n测试审计：未完成 - 现有用例尚无法核查。'))
             self.assertTrue(self.run_hook(claude=True)['suppressOutput'])
             self.assertEqual(self.goal(), '完成必要实现。')
 

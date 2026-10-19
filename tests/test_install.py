@@ -185,7 +185,7 @@ def main() -> int:
             )
             assert json.loads(second.stdout)["decision"] == "block"
             assert "测试审计" in json.loads(second.stdout)["reason"]
-            event["last_assistant_message"] += "\n测试审计：已通过 - 安装后 wrapper 测试场景通过，命令为 python3 tests/test_install.py。"
+            event["last_assistant_message"] += "\n测试审计：已核查 - 安装后 wrapper 用例覆盖三项审计及旧结论拒绝场景，本轮未运行项目测试。"
             third = subprocess.run(
                 ["sh", "-c", command], input=json.dumps(event), text=True,
                 capture_output=True, check=True, env=runtime_env,

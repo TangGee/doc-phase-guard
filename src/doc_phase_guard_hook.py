@@ -29,9 +29,9 @@ AGENT_DOC_FILE = os.environ.get(
 
 DOC_AUDIT_PROMPT_MARKER = "阶段性文档审计和完成度审计"
 MAX_AUDIT_ATTEMPTS = 3
-AUDIT_POLICY_VERSION = 2
+AUDIT_POLICY_VERSION = 3
 DOC_AUDIT_DONE_RE = re.compile(r"文档审计[ \t]*[:：][ \t]*(已更新|无需更新)[ \t]*[-:：][ \t]*(\S.*)")
-TEST_AUDIT_RE = re.compile(r"测试审计[ \t]*[:：][ \t]*(已通过|无需执行|未完成)[ \t]*[-:：][ \t]*(\S.*)")
+TEST_AUDIT_RE = re.compile(r"测试审计[ \t]*[:：][ \t]*(已核查|无需更新|未完成)[ \t]*[-:：][ \t]*(\S.*)")
 COMPLETION_AUDIT_DONE_RE = re.compile(r"完成度审计[ \t]*[:：][ \t]*(已完成所有任务)[。.]?")
 COMPLETION_AUDIT_STOP_RE = re.compile(
     r"完成度审计[ \t]*[:：][ \t]*(需要用户交互|外部阻塞|用户要求停止)[ \t]*[-:：][ \t]*(\S.*)"
@@ -46,23 +46,25 @@ PROPOSED_PLAN_RE = re.compile(r"^\s*<proposed_plan>\s*.*?\s*</proposed_plan>\s*$
 TEST_MAINTENANCE_PROMPT = """测试守护 / Test guard
 - 功能澄清、新增特性、修改特性和缺陷修复都应核对相关单元测试，即使本轮没有修改产品代码。把已确认的业务规则和验收条件对应到用例，检查正常、边界和异常场景；已有用例足够时复用，不为凑数量重复添加。
 - 在授权范围内同步新增缺失用例、修正失效断言，保留仍有效的回归保护。用例预期来自已确认需求，不照抄实现逻辑；检查断言是否真正验证行为、mock 是否绕过被测逻辑、用例是否稳定可重复。不得仅为通过而删掉、跳过有效用例、削弱断言或把错误实现当成预期。
-- 优先使用项目现有测试框架并运行受影响的单元测试；跨模块行为必要时补充集成测试。修复缺陷时尽量先复现再验证修复。没有测试基础时，在授权范围内建立最小可运行用例；不能以没有框架为由直接免测，也不为局部变化重建全项目测试体系。
-- 结束前逐项核对需求、用例和执行证据，说明测试文件或场景、实际命令、通过或失败结果及未覆盖的必要范围。相关测试必须针对最终改动运行；未运行、失败、全被跳过或缺少必要用例都不能算通过。可自主解决的缺口应继续处理，不能仅报一个未完成结论就停止。
-- 仅讨论需求、Plan Mode 或用户限制写入和执行时，先明确验收场景和待维护用例，不擅自实现功能或执行测试。若当前任务只要求讨论，可以完成讨论，但不得宣称实现和测试已经完成。确实不涉及可测试变化或已有测试充分覆盖且本轮无需执行时，说明具体依据；必要测试受阻时说明阻塞，不能写无需执行。
+- 测试守护主要检查用例完整性与正确性，结束前说明需求对应的测试文件或场景、已补充或修正的用例及剩余必要缺口。优先沿用项目现有框架；没有测试基础时，在授权范围内补齐最小必要用例，不以没有框架为由忽略覆盖缺口，也不为局部变化重建全项目测试体系。
+- 用例审计与测试运行分别判断。无需每轮执行全部用例，也不以实际执行作为用例审计完成的固定前提；按本轮改动、用户要求和项目验证规则决定是否运行，优先选择受影响用例，仅在必要时扩大范围。若执行，另行如实报告命令与结果；未运行不代表用例审计未完成，但不得把审计已核查写成测试运行通过。必要执行或失败修复仍由完成度审计跟进，不能借用例审计已完成跳过。
+- 仅讨论需求、Plan Mode 或用户限制写入和执行时，先明确验收场景和待维护用例，不擅自实现功能或执行测试。按当前任务范围核查，不宣称未完成的实现或维护已经完成。无相关需求变化或已有用例充分覆盖且无需修改时，说明无需更新的依据；用例尚未核对或必要维护未完成时，应继续处理或说明具体阻塞。
 
 - Clarified product behavior, new features, changed features, and bug fixes require a review of relevant unit tests, even without production-code edits. Map confirmed rules and acceptance criteria to normal, boundary, and error cases; reuse sufficient existing coverage.
 - Within the authorized scope, add missing cases and correct obsolete assertions while preserving valid regressions. Derive expectations from confirmed requirements, not implementation logic. Check meaningful assertions, mocks that do not bypass tested behavior, and repeatability. Never delete or skip valid cases, weaken assertions, or bless incorrect behavior merely to pass.
-- Use the existing test framework and run affected unit tests; add integration tests where needed. Reproduce bugs before verifying fixes where practical. If no test setup exists, establish the smallest runnable coverage within scope; absence of a framework is not a testing exemption or a reason to rebuild the entire test suite.
-- Before stopping, reconcile requirements, cases, and execution evidence. Report test files or scenarios, actual commands, results, and necessary coverage gaps. Test the final changes. Unrun, failed, entirely skipped, or insufficient tests are not a pass. Continue resolving actionable gaps instead of stopping merely because they were reported.
-- For discussion-only work, Plan Mode, or user restrictions, identify acceptance cases and pending test maintenance without unauthorized implementation or execution. Completing a discussion does not complete implementation or verification. Explain a genuine no-run decision, including adequate existing coverage; required tests blocked by external conditions are incomplete, not exempt."""
+- The test guard primarily reviews case completeness and correctness. Report requirement-to-case mapping, test files or scenarios, maintained cases, and necessary gaps. Use the existing framework; if none exists, add minimal necessary coverage within scope rather than ignoring gaps or rebuilding the entire test suite.
+- Separate case review from test execution. Do not run the full suite every turn or require execution merely to complete this audit. Decide whether to run tests from the current changes, user requests, and project verification rules; prefer affected cases and broaden only when needed. Report actual commands and results separately when run. Not running tests does not make a case review incomplete, and a completed review does not mean tests passed. Required execution and failure fixes remain part of the completion audit.
+- For discussion-only work, Plan Mode, or user restrictions, identify acceptance cases and pending maintenance without unauthorized implementation or execution. Review within the current scope without claiming unfinished work is complete. Explain when no relevant requirements changed or existing cases need no updates. Continue outstanding review or necessary maintenance, or identify its specific blocker."""
 
 TEST_AUDIT_DECLARATIONS = """测试结论选择其一，说明不能为空 / Choose one test declaration with evidence or a concrete reason:
-测试审计：已通过 - 对应需求的用例或文件、实际执行命令和通过结果
-测试审计：无需执行 - 本轮不需要执行的具体依据及用例维护结论
-测试审计：未完成 - 缺失用例、失败结果或无法执行的具体原因
-Use these exact labels with a reason in the user's language: 已通过 means passed, 无需执行 means no run needed, 未完成 means incomplete.
-测试未完成时不得声明已完成所有任务；必须继续工作，或如实声明需要用户交互、外部阻塞或用户要求停止。
-Incomplete testing cannot accompany task completion. Continue necessary work or declare the specific input, external blocker, or explicit user stop.
+测试审计：已核查 - 对应需求的用例或文件、覆盖范围及必要维护结果
+测试审计：无需更新 - 无相关需求变化或已有用例充分覆盖的具体依据
+测试审计：未完成 - 尚未核对的范围、缺失用例或未完成的必要维护
+Use these exact labels with a reason in the user's language: 已核查 means reviewed, 无需更新 means no case updates needed, 未完成 means case review or maintenance is incomplete.
+已核查仅表示用例审计完成，不表示测试已执行或通过；无需更新也不代表免除本轮必要验证。
+Reviewed does not mean tests ran or passed; no case updates needed does not waive necessary verification.
+用例审计未完成时不得声明已完成所有任务；必须继续工作，或如实声明需要用户交互、外部阻塞或用户要求停止。
+Incomplete case review or maintenance cannot accompany task completion. Continue necessary work or declare the specific input, external blocker, or explicit user stop.
 声明不能代替验证。Hook 校验结论格式与一致性，不执行测试，也不能独立证明用例正确或结果真实。
 Declarations do not replace verification. The hook checks declaration structure and consistency; it does not run tests or independently prove correctness or reported results."""
 
@@ -704,8 +706,8 @@ def handle_event(event: dict[str, Any]) -> dict[str, Any]:
         )
     if state.get("pending_plan_tests"):
         prompt += (
-            "\n\n此前规划阶段的测试审计尚未完成。请核对确认过的验收场景，按当前授权补齐或修正单元测试并验证。"
-            "\nTesting deferred in Plan Mode remains pending. Revisit confirmed acceptance cases and maintain and run unit tests within current authorization."
+            "\n\n此前规划阶段的测试审计尚未完成。请核对确认过的验收场景，按当前授权补齐或修正单元测试；是否运行及执行范围按本轮验证需要决定。"
+            "\nCase review deferred in Plan Mode remains pending. Revisit confirmed acceptance cases and maintain unit tests within current authorization; decide execution scope from current verification needs."
         )
     state.update({
         "scope": scope, "request_id": request_id, "attempts": attempts + 1,

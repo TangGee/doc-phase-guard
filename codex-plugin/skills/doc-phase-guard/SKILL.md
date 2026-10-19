@@ -13,13 +13,14 @@ For a user-requested documentation baseline in an existing project, use the sepa
 
 ## Test Guard
 
-SessionStart supplies Chinese and English testing guidance when a session starts, resumes, clears, or compacts. Apply it throughout later turns. Startup alone does not require edits or test execution. The Stop hook requires a separate test declaration and rejects task completion paired with incomplete testing. It validates declarations, not the truth of test results or correctness of cases.
+SessionStart supplies Chinese and English testing guidance when a session starts, resumes, clears, or compacts. Apply it throughout later turns. Startup alone does not require edits or test execution. The Stop hook requires a separate case-review declaration and rejects task completion paired with incomplete review or necessary maintenance. It validates declarations, not the truth of test results or correctness of cases.
 
 - Review unit tests when product behavior is clarified, a feature is added or changed, or a bug is fixed, even without production-code edits. Map confirmed rules and acceptance criteria to affected normal, boundary, and error cases. Reuse sufficient coverage without duplicating cases.
 - Add missing cases and correct obsolete assertions within the authorized scope. Derive expectations from requirements, preserve valid regressions, and check meaningful assertions, mocks that do not bypass tested behavior, and repeatability. Never delete or skip valid cases, weaken assertions, or bless incorrect behavior merely to pass.
 - Use the project's existing framework and conventions. Without a test setup, establish the smallest runnable coverage within scope rather than claiming an exemption. Add integration tests when needed and reproduce bugs before verifying fixes where practical.
-- Run relevant tests against the final changes. Report files or scenarios, commands, actual results, and necessary coverage gaps. Unrun, failed, entirely skipped, or insufficient tests cannot pass the audit. Continue resolving actionable gaps; identify a specific blocker only when one exists.
-- During discussion-only work or Plan Mode, identify acceptance scenarios and pending cases without unauthorized implementation or execution. A completed discussion does not imply completed implementation or verification. Explain genuine no-run decisions and sufficient existing coverage. Required testing blocked by user restrictions or external conditions is incomplete, not exempt.
+- Primarily review case completeness and correctness. Report requirement-to-case mapping, files or scenarios, maintained cases, and necessary gaps. Continue resolving outstanding review and necessary maintenance within scope.
+- Separate case review from execution. Do not require a full suite every turn or make execution a fixed condition of this audit. Decide whether to run from current changes, user requests, and project rules; prefer affected cases and broaden only when needed. Report commands and actual results separately when run. A completed review does not mean tests ran or passed; required execution and failure fixes still belong to the completion audit.
+- During discussion-only work or Plan Mode, identify acceptance scenarios and pending cases without unauthorized implementation or execution. Review within the current task scope without claiming unfinished work is complete. Explain when no relevant requirements changed or existing coverage needs no updates. No case updates needed does not waive necessary verification.
 
 ## Documentation
 
@@ -62,10 +63,10 @@ Documentation choices:
 
 Test choices:
 
-- 测试审计：已通过 - requirement coverage, test files or scenarios, actual commands, and passing results
-- 测试审计：无需执行 - concrete grounds for no run in this turn and the case-maintenance conclusion
-- 测试审计：未完成 - missing cases, failed results, or the specific execution blocker
+- 测试审计：已核查 - requirement-to-case mapping, coverage, and necessary maintenance completed
+- 测试审计：无需更新 - concrete grounds for no relevant requirement changes or sufficient existing cases
+- 测试审计：未完成 - unreviewed scope, missing cases, or necessary maintenance still outstanding
 
-Never combine incomplete testing with task completion. Continue required work or declare the specific input, external blocker, or explicit user stop. On resuming implementation after planning, revisit deferred test maintenance as well as documentation.
+Never combine incomplete case review or maintenance with task completion. Continue required work or declare the specific input, external blocker, or explicit user stop. On resuming implementation after planning, revisit deferred test maintenance as well as documentation. Execution alone cannot substitute for reviewing coverage and correctness.
 
 Never leave reasons empty, repeat conflicting declarations, or copy example markers as a substitute for an actual audit.
