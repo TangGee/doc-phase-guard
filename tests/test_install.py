@@ -183,7 +183,14 @@ def main() -> int:
                 ["sh", "-c", command], input=json.dumps(event), text=True,
                 capture_output=True, check=True, env=runtime_env,
             )
-            assert json.loads(second.stdout)["suppressOutput"] is True
+            assert json.loads(second.stdout)["decision"] == "block"
+            assert "测试审计" in json.loads(second.stdout)["reason"]
+            event["last_assistant_message"] += "\n测试审计：已通过 - 安装后 wrapper 测试场景通过，命令为 python3 tests/test_install.py。"
+            third = subprocess.run(
+                ["sh", "-c", command], input=json.dumps(event), text=True,
+                capture_output=True, check=True, env=runtime_env,
+            )
+            assert json.loads(third.stdout)["suppressOutput"] is True
 
         marketplace = read_json(home / ".agents" / "plugins" / "marketplace.json")
         matching_plugins = [

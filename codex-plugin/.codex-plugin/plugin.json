@@ -1,15 +1,15 @@
 {
   "name": "doc-phase-guard",
-  "version": "0.1.0+codex.20260909005325",
-  "description": "Documentation initialization, test-maintenance guidance, and completion audits for coding agents.",
+  "version": "0.1.0+codex.20261019144025",
+  "description": "Documentation initialization and independent documentation, unit-test, and completion audits for coding agents.",
   "author": {
     "name": "doc-phase-guard contributors"
   },
   "skills": "./skills/",
   "interface": {
     "displayName": "Doc Phase Guard",
-    "shortDescription": "Maintain project docs and tests, and audit task completion.",
-    "longDescription": "Doc Phase Guard initializes documentation for existing projects on request, supplies test-maintenance guidance at session start, and audits documentation and task completion before coding turns end.",
+    "shortDescription": "Guard project docs, unit tests, and task completion.",
+    "longDescription": "Doc Phase Guard initializes documentation on request, supplies bilingual test guidance at session start, and requires separate documentation, testing, and completion audits before coding turns end.",
     "developerName": "doc-phase-guard contributors",
     "category": "Productivity",
     "capabilities": [

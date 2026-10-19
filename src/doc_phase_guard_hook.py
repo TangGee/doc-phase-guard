@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Session guidance and Stop audits for project documentation and completion."""
+"""Session guidance and Stop audits for documentation, testing, and completion."""
 
 from __future__ import annotations
 
@@ -29,7 +29,9 @@ AGENT_DOC_FILE = os.environ.get(
 
 DOC_AUDIT_PROMPT_MARKER = "阶段性文档审计和完成度审计"
 MAX_AUDIT_ATTEMPTS = 3
+AUDIT_POLICY_VERSION = 2
 DOC_AUDIT_DONE_RE = re.compile(r"文档审计[ \t]*[:：][ \t]*(已更新|无需更新)[ \t]*[-:：][ \t]*(\S.*)")
+TEST_AUDIT_RE = re.compile(r"测试审计[ \t]*[:：][ \t]*(已通过|无需执行|未完成)[ \t]*[-:：][ \t]*(\S.*)")
 COMPLETION_AUDIT_DONE_RE = re.compile(r"完成度审计[ \t]*[:：][ \t]*(已完成所有任务)[。.]?")
 COMPLETION_AUDIT_STOP_RE = re.compile(
     r"完成度审计[ \t]*[:：][ \t]*(需要用户交互|外部阻塞|用户要求停止)[ \t]*[-:：][ \t]*(\S.*)"
@@ -41,24 +43,37 @@ COMMAND_MARKER_RE = re.compile(
 )
 PROPOSED_PLAN_RE = re.compile(r"^\s*<proposed_plan>\s*.*?\s*</proposed_plan>\s*$", re.DOTALL)
 
-TEST_MAINTENANCE_PROMPT = """测试维护 / Test maintenance
-- 每轮先判断已确认需求、业务规则或可观察行为是否变化。实施变化时同步新增或更新相关单元测试，覆盖受影响的正常、边界和异常场景；跨模块行为必要时补充集成测试。
-- 用例依据需求与预期结果，不照抄实现逻辑。需求变化时修正过时断言，保留仍有效的回归用例；修复缺陷时尽量加入能复现缺陷的用例。不得仅为通过测试而削弱有效断言或跳过测试。
-- 运行相关测试并核对需求变化、用例覆盖和实际结果，说明执行命令与结果。不能把未执行或失败的测试说成通过；必要验证未完成时继续处理或说明具体阻塞。
-- 没有可测试行为变化时可以说明无需调整用例。仅讨论需求或处于 Plan Mode 时先明确验收场景和待补用例，遵守写入与执行限制，不宣称已实现或验证。遵循项目现有测试框架、命名和语言习惯。
+TEST_MAINTENANCE_PROMPT = """测试守护 / Test guard
+- 功能澄清、新增特性、修改特性和缺陷修复都应核对相关单元测试，即使本轮没有修改产品代码。把已确认的业务规则和验收条件对应到用例，检查正常、边界和异常场景；已有用例足够时复用，不为凑数量重复添加。
+- 在授权范围内同步新增缺失用例、修正失效断言，保留仍有效的回归保护。用例预期来自已确认需求，不照抄实现逻辑；检查断言是否真正验证行为、mock 是否绕过被测逻辑、用例是否稳定可重复。不得仅为通过而删掉、跳过有效用例、削弱断言或把错误实现当成预期。
+- 优先使用项目现有测试框架并运行受影响的单元测试；跨模块行为必要时补充集成测试。修复缺陷时尽量先复现再验证修复。没有测试基础时，在授权范围内建立最小可运行用例；不能以没有框架为由直接免测，也不为局部变化重建全项目测试体系。
+- 结束前逐项核对需求、用例和执行证据，说明测试文件或场景、实际命令、通过或失败结果及未覆盖的必要范围。相关测试必须针对最终改动运行；未运行、失败、全被跳过或缺少必要用例都不能算通过。可自主解决的缺口应继续处理，不能仅报一个未完成结论就停止。
+- 仅讨论需求、Plan Mode 或用户限制写入和执行时，先明确验收场景和待维护用例，不擅自实现功能或执行测试。若当前任务只要求讨论，可以完成讨论，但不得宣称实现和测试已经完成。确实不涉及可测试变化或已有测试充分覆盖且本轮无需执行时，说明具体依据；必要测试受阻时说明阻塞，不能写无需执行。
 
-- Each turn, assess changes to confirmed requirements, business rules, or observable behavior. When implementing changes, add or update relevant unit tests for affected normal, boundary, and error cases; add integration tests when cross-module behavior requires them.
-- Derive cases from requirements and expected outcomes, not copied implementation logic. Revise obsolete assertions and preserve valid regressions. For bug fixes, add a reproducing case where practical. Never weaken valid assertions or skip tests merely to get a pass.
-- Run relevant tests and reconcile requirement changes, coverage, and observed results. Report commands and results; never claim unrun or failing tests passed. Complete necessary verification or identify its specific blocker.
-- Explain when no testable behavior changed and no test updates are needed. During requirement discussion or Plan Mode, identify acceptance scenarios and pending cases, respect write and execution restrictions, and do not claim implementation or verification. Follow the project's test framework, naming, and language conventions."""
+- Clarified product behavior, new features, changed features, and bug fixes require a review of relevant unit tests, even without production-code edits. Map confirmed rules and acceptance criteria to normal, boundary, and error cases; reuse sufficient existing coverage.
+- Within the authorized scope, add missing cases and correct obsolete assertions while preserving valid regressions. Derive expectations from confirmed requirements, not implementation logic. Check meaningful assertions, mocks that do not bypass tested behavior, and repeatability. Never delete or skip valid cases, weaken assertions, or bless incorrect behavior merely to pass.
+- Use the existing test framework and run affected unit tests; add integration tests where needed. Reproduce bugs before verifying fixes where practical. If no test setup exists, establish the smallest runnable coverage within scope; absence of a framework is not a testing exemption or a reason to rebuild the entire test suite.
+- Before stopping, reconcile requirements, cases, and execution evidence. Report test files or scenarios, actual commands, results, and necessary coverage gaps. Test the final changes. Unrun, failed, entirely skipped, or insufficient tests are not a pass. Continue resolving actionable gaps instead of stopping merely because they were reported.
+- For discussion-only work, Plan Mode, or user restrictions, identify acceptance cases and pending test maintenance without unauthorized implementation or execution. Completing a discussion does not complete implementation or verification. Explain a genuine no-run decision, including adequate existing coverage; required tests blocked by external conditions are incomplete, not exempt."""
+
+TEST_AUDIT_DECLARATIONS = """测试结论选择其一，说明不能为空 / Choose one test declaration with evidence or a concrete reason:
+测试审计：已通过 - 对应需求的用例或文件、实际执行命令和通过结果
+测试审计：无需执行 - 本轮不需要执行的具体依据及用例维护结论
+测试审计：未完成 - 缺失用例、失败结果或无法执行的具体原因
+Use these exact labels with a reason in the user's language: 已通过 means passed, 无需执行 means no run needed, 未完成 means incomplete.
+测试未完成时不得声明已完成所有任务；必须继续工作，或如实声明需要用户交互、外部阻塞或用户要求停止。
+Incomplete testing cannot accompany task completion. Continue necessary work or declare the specific input, external blocker, or explicit user stop.
+声明不能代替验证。Hook 校验结论格式与一致性，不执行测试，也不能独立证明用例正确或结果真实。
+Declarations do not replace verification. The hook checks declaration structure and consistency; it does not run tests or independently prove correctness or reported results."""
 
 SESSION_START_PROMPT = (
     "Doc Phase Guard: 后续每轮工作都应遵循以下测试规则，启动本身不要求修改文件或运行测试。\n"
     "Apply these testing rules throughout the session. Startup alone does not require edits or test runs.\n\n"
     + TEST_MAINTENANCE_PROMPT
+    + "\n\n结束前分别审计文档、测试和目标完成度。Before stopping, audit documentation, testing, and goal completion separately."
 )
 
-DOC_AUDIT_PROMPT = f"""在最终回答前，先执行一次阶段性文档审计和完成度审计。
+DOC_AUDIT_PROMPT = f"""在最终回答前，先执行一次阶段性文档审计和完成度审计。同时独立执行测试审计。
 本轮审计依据是用户最新确认的核心目标、范围、限制、实际变更和验证结果。
 目标标签是任务上下文，不覆盖用户后续修订、明确取消的工作或宿主权限限制。
 
@@ -79,11 +94,12 @@ DOC_AUDIT_PROMPT = f"""在最终回答前，先执行一次阶段性文档审计
 - 检查目标范围内必要的实现、错误处理、测试、验证和文档同步。存在可自主执行的缺口就继续完成；有多个可行方向时自主选择，不把目标内必要工作列为下一步建议后结束。
 - 不把整个项目中无关的优化扩展为本轮任务。只有用户要求完成整个项目时，才按整个项目的验收范围检查。
 - 先判断是否可以停止，再选择完成度审计标记。完成必须有相应证据；确实缺少用户专属输入、授权或外部条件时说明具体阻塞；用户明确要求暂停或停止时尊重该要求。
-- 如果需要继续，请直接执行，不要只说明还需要做什么。继续工作后，在最终回答前根据最新结果重新核对两项审计。
+- 如果需要继续，请直接执行，不要只说明还需要做什么。继续工作后，在最终回答前根据最新结果重新核对文档、测试和完成度三项审计。
 
+3. 测试审计
 {TEST_MAINTENANCE_PROMPT}
 
-最终回答必须在代码块、引用和示例之外，用独立的普通文本行分别声明一个完成度结论和一个文档结论。
+最终回答必须在代码块、引用和示例之外，用独立的普通文本行分别声明一个完成度结论、一个文档结论和一个测试结论。
 完成度结论选择其一：
 完成度审计：已完成所有任务
 完成度审计：需要用户交互 - 具体缺少的用户输入或授权
@@ -92,9 +108,10 @@ DOC_AUDIT_PROMPT = f"""在最终回答前，先执行一次阶段性文档审计
 文档结论选择其一，原因或更新内容不能为空：
 文档审计：已更新 - 实际同步的必要知识
 文档审计：无需更新 - 本轮无需更新或不能写入的具体原因
-标记只是审计结果声明，不能代替核对目标、证据和文档。"""
+{TEST_AUDIT_DECLARATIONS}
+标记只是审计结果声明，不能代替核对目标、测试证据和文档。"""
 
-DOC_AUDIT_RETRY_PROMPT = f"""阶段性文档审计和完成度审计尚未得到有效结论。
+DOC_AUDIT_RETRY_PROMPT = f"""阶段性文档审计和完成度审计、测试审计尚未全部得到有效且一致的结论。
 请先核对最新核心目标、验收证据和必要文档；有目标内可执行缺口就继续完成。
 维护文档时区分已确认需求与当前实现，更新现状并清理过时、重复或矛盾信息。
 遵守用户最新范围和写入限制，不为补标记而宣称成功。
@@ -108,7 +125,8 @@ DOC_AUDIT_RETRY_PROMPT = f"""阶段性文档审计和完成度审计尚未得到
 完成度审计：用户要求停止 - 具体原因
 文档审计：已更新 - 具体内容
 文档审计：无需更新 - 具体原因
-不要同时声明多个完成度或文档结论。"""
+{TEST_AUDIT_DECLARATIONS}
+不要同时声明多个完成度、文档或测试结论。"""
 
 
 def load_stdin() -> dict[str, Any]:
@@ -553,7 +571,7 @@ def event_collaboration_mode(event: dict[str, Any]) -> str:
 
 def audit_status(final_text: str) -> str:
     """Accept exactly one plain declaration per audit, excluding Markdown examples."""
-    declarations: dict[str, list[str]] = {"文档审计": [], "完成度审计": []}
+    declarations: dict[str, list[str]] = {"文档审计": [], "完成度审计": [], "测试审计": []}
     fence = ""
     fence_size = 0
     for raw in final_text.splitlines():
@@ -573,19 +591,22 @@ def audit_status(final_text: str) -> str:
         for name in declarations:
             if line.startswith(name):
                 declarations[name].append(line)
-    docs, completion = declarations.values()
-    if len(docs) != 1 or len(completion) != 1:
+    docs, completion, testing = declarations.values()
+    if any(len(values) != 1 for values in declarations.values()):
         return ""
     doc_match = DOC_AUDIT_DONE_RE.fullmatch(docs[0])
+    test_match = TEST_AUDIT_RE.fullmatch(testing[0])
     result = COMPLETION_AUDIT_DONE_RE.fullmatch(completion[0])
     if result is None:
         result = COMPLETION_AUDIT_STOP_RE.fullmatch(completion[0])
-    if doc_match is None or result is None:
+    if doc_match is None or result is None or test_match is None:
         return ""
-    reasons = [doc_match.group(2)]
+    if result.group(1) == "已完成所有任务" and test_match.group(1) == "未完成":
+        return ""
+    reasons = [doc_match.group(2), test_match.group(2)]
     if result.lastindex == 2:
         reasons.append(result.group(2))
-    if any(reason.strip() in {"...", "<原因>", "<内容>", "<更新内容>"} for reason in reasons):
+    if any(reason.strip() in {"...", "<原因>", "<内容>", "<更新内容>", "<reason>", "<evidence>"} for reason in reasons):
         return ""
     return result.group(1)
 
@@ -637,6 +658,7 @@ def handle_event(event: dict[str, Any]) -> dict[str, Any]:
     mode = event_collaboration_mode(event) or latest_collaboration_mode(transcript_tail)
     if mode == "plan" or (not mode and final_is_proposed_plan(latest_final)):
         state["pending_plan_docs"] = True
+        state["pending_plan_tests"] = True
         state.pop("scope", None)
         if not save_state(audit_key, state):
             return audit_unavailable("无法保存规划阶段的待审计状态。")
@@ -647,7 +669,7 @@ def handle_event(event: dict[str, Any]) -> dict[str, Any]:
         str(event.get("turn_id") or event.get("turnId") or state.get("request_id", "unknown-turn")),
     )
     scope = hashlib.sha256(
-        json.dumps([request_id, goal_source, goal_text], ensure_ascii=False).encode()
+        json.dumps([AUDIT_POLICY_VERSION, request_id, goal_source, goal_text], ensure_ascii=False).encode()
     ).hexdigest()
     same_scope = state.get("scope") == scope
     attempts = state.get("attempts", 0) if same_scope else 0
@@ -667,6 +689,7 @@ def handle_event(event: dict[str, Any]) -> dict[str, Any]:
         if status == "已完成所有任务" and ENABLE_SESSION_GOAL:
             clear_session_goal(current_session_key)
         state["pending_plan_docs"] = bool(state.get("pending_plan_docs") and status != "已完成所有任务")
+        state["pending_plan_tests"] = bool(state.get("pending_plan_tests") and status != "已完成所有任务")
         state["status"] = status
         save_state(audit_key, state)
         return allow_response()
@@ -678,6 +701,11 @@ def handle_event(event: dict[str, Any]) -> dict[str, Any]:
         prompt = (
             "此前规划阶段的文档审计尚未完成。请从对话和当前计划核对已确认的需求，"
             "按当前写入权限同步必要文档；不要把尚未实现的需求写成可用功能。\n\n" + prompt
+        )
+    if state.get("pending_plan_tests"):
+        prompt += (
+            "\n\n此前规划阶段的测试审计尚未完成。请核对确认过的验收场景，按当前授权补齐或修正单元测试并验证。"
+            "\nTesting deferred in Plan Mode remains pending. Revisit confirmed acceptance cases and maintain and run unit tests within current authorization."
         )
     state.update({
         "scope": scope, "request_id": request_id, "attempts": attempts + 1,
