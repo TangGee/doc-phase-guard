@@ -582,6 +582,28 @@ class HookTests(unittest.TestCase):
             self.assertTrue(self.run_hook(hook_event_name=name)['suppressOutput'])
         self.assertFalse(self.state.exists())
 
+    def test_dsh_uses_host_message_ids_without_a_transcript(self) -> None:
+        self.environment['DOC_PHASE_GUARD_AGENT'] = 'dsh'
+        event = {
+            'transcript_path': '', 'request_id': 'request-1', 'assistant_message_id': 'answer-1',
+            'turn_id': '1', 'last_assistant_message': COMPLETE,
+        }
+        self.assertEqual(self.run_hook(**event)['decision'], 'block')
+        self.assertEqual(self.run_hook(**event)['decision'], 'block')
+        event['assistant_message_id'] = 'answer-2'
+        self.assertTrue(self.run_hook(**event)['suppressOutput'])
+        event['turn_id'] = '2'
+        self.assertTrue(self.run_hook(**event)['suppressOutput'])
+        event['request_id'] = 'request-2'
+        self.assertEqual(self.run_hook(**event)['decision'], 'block')
+
+    def test_dsh_audits_are_isolated_from_codex(self) -> None:
+        event = {'transcript_path': '', 'turn_id': '1', 'last_assistant_message': COMPLETE}
+        self.assertEqual(self.run_hook(**event)['decision'], 'block')
+        self.assertTrue(self.run_hook(**event, stop_hook_active=True)['suppressOutput'])
+        self.environment['DOC_PHASE_GUARD_AGENT'] = 'dsh'
+        self.assertEqual(self.run_hook(**event, stop_hook_active=True)['decision'], 'block')
+
 
 if __name__ == '__main__':
     unittest.main()

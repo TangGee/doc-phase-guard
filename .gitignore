@@ -18,3 +18,5 @@ dist/
 build/
 *.egg-info/
 AGENT_GOAL.md
+node_modules/
+.dsh-test-*/

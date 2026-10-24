@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Install Doc Phase Guard for Codex and/or Claude Code."""
+"""Install Doc Phase Guard for Codex, Claude Code, and DeepSeek Harness."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -279,13 +280,42 @@ def install_claude(home: Path, scope: str, project_dir: Path) -> None:
         print(f"Installed Claude Code skill in: {skill_target}")
 
 
+def prepare_dsh_plugin(target: Path) -> None:
+    runtime = target / "lib" / "doc_phase_guard_hook.py"
+    runtime.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ROOT / "src" / "doc_phase_guard_hook.py", runtime)
+    for name in (PLUGIN_NAME, f"{PLUGIN_NAME}-init"):
+        shutil.copytree(
+            ROOT / "codex-plugin" / "skills" / name,
+            target / "skills" / name, ignore=COPY_IGNORE,
+        )
+
+
+def install_dsh(home: Path, dsh_home: Path, profile: str, skip_dsh_add: bool) -> None:
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", profile):
+        raise ValueError("DSH profile must be a name, not a path or option")
+    target = dsh_home / "plugins" / PLUGIN_NAME
+    command = ["dsh", "plugin", "--profile", profile, "add", f"file:{target}"]
+    manual = f"DSH_HOME={shlex.quote(str(dsh_home))} {shlex.join(command)}"
+    with replace_directory(ROOT / "dsh-plugin", target, prepare_dsh_plugin):
+        if not skip_dsh_add and home == Path.home().resolve() and shutil.which("dsh"):
+            subprocess.run(command, env={**os.environ, "DSH_HOME": str(dsh_home)}, check=True)
+            print(f"Registered DSH plugin for profile: {profile}; restart that profile to load changes.")
+        else:
+            print(f"DSH profile registration skipped; run in the target environment: {manual}")
+    print(f"Installed DSH plugin bundle: {target}")
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--target", choices=["codex", "claude", "all"], default="all")
+    parser.add_argument("--target", choices=["codex", "claude", "dsh", "all"], default="all")
     parser.add_argument("--home", type=Path, default=Path.home())
     parser.add_argument("--claude-scope", choices=["user", "project", "local"], default="user")
     parser.add_argument("--project-dir", type=Path, default=Path.cwd())
     parser.add_argument("--skip-codex-add", action="store_true")
+    parser.add_argument("--dsh-profile", default="web", help="DSH profile receiving the plugin (default: web)")
+    parser.add_argument("--dsh-home", type=Path, help="DSH config root; defaults to DSH_HOME or ~/.dsh")
+    parser.add_argument("--skip-dsh-add", action="store_true", help="Prepare the DSH bundle without registering it")
     return parser.parse_args()
 
 
@@ -297,6 +327,12 @@ def main() -> int:
         install_codex(home, args.skip_codex_add)
     if args.target in {"claude", "all"}:
         install_claude(home, args.claude_scope, project_dir)
+    if args.target in {"dsh", "all"}:
+        default_dsh_home = (
+            os.environ.get("DSH_HOME") if home == Path.home().resolve() else None
+        ) or home / ".dsh"
+        dsh_home = (args.dsh_home or Path(default_dsh_home)).expanduser().resolve()
+        install_dsh(home, dsh_home, args.dsh_profile, args.skip_dsh_add)
     return 0
 
 

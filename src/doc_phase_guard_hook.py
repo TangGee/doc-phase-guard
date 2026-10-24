@@ -23,6 +23,9 @@ ENABLE_SESSION_GOAL = os.environ.get("DOC_PHASE_GUARD_ENABLE_SESSION_GOAL", "").
     "yes",
     "on",
 }
+AGENT_KIND = os.environ.get(
+    "DOC_PHASE_GUARD_AGENT", "claude" if ENABLE_SESSION_GOAL else "codex"
+)
 AGENT_DOC_FILE = os.environ.get(
     "DOC_PHASE_GUARD_AGENT_DOC_FILE", "CLAUDE.md" if ENABLE_SESSION_GOAL else "AGENTS.md"
 ).strip() or ("CLAUDE.md" if ENABLE_SESSION_GOAL else "AGENTS.md")
@@ -651,7 +654,7 @@ def handle_event(event: dict[str, Any]) -> dict[str, Any]:
         child = event.get("agent_id") or event.get("agentId") or event.get("transcript_path")
         current_session_key += f":subagent:{child or 'unknown'}"
     root = workspace_root(event, transcript_tail)
-    agent = "claude" if ENABLE_SESSION_GOAL else "codex"
+    agent = AGENT_KIND
     audit_key = f"audit:{agent}:{root}:{current_session_key}"
     state = load_state(audit_key)
     goal_source, goal_text = explicit_goal(event, current_session_key, transcript_tail, records)
@@ -670,6 +673,8 @@ def handle_event(event: dict[str, Any]) -> dict[str, Any]:
         (identity for identity, item in reversed(records) if extract_real_user_text(item)),
         str(event.get("turn_id") or event.get("turnId") or state.get("request_id", "unknown-turn")),
     )
+    if agent == "dsh":
+        request_id = str(event.get("request_id") or request_id)
     scope = hashlib.sha256(
         json.dumps([AUDIT_POLICY_VERSION, request_id, goal_source, goal_text], ensure_ascii=False).encode()
     ).hexdigest()
@@ -680,6 +685,8 @@ def handle_event(event: dict[str, Any]) -> dict[str, Any]:
     answer_id = next(
         (identity for identity, item in reversed(records) if extract_assistant_text(item)), ""
     )
+    if agent == "dsh":
+        answer_id = str(event.get("assistant_message_id") or answer_id)
     final_digest = hashlib.sha256(latest_final.encode()).hexdigest()
     continued = (
         event.get("stop_hook_active") is True

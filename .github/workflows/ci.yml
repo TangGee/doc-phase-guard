@@ -26,8 +26,25 @@ jobs:
             install.py \
             tests/test_hook.py \
             tests/test_install.py \
+            tests/test_dsh_install.py \
             codex-plugin/scripts/doc_phase_guard_hook.py
       - name: Test hook
         run: python3 tests/test_hook.py
       - name: Test installer
         run: python3 tests/test_install.py
+      - name: Test DSH installer
+        run: python3 tests/test_dsh_install.py
+  dsh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.20.0"
+          cache: npm
+          cache-dependency-path: tests/dsh/package-lock.json
+      - run: npm ci --prefix tests/dsh --ignore-scripts --no-audit --no-fund
+      - run: npm test --prefix tests/dsh
