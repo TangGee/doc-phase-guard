@@ -1,16 +1,8 @@
 # Installation
 
-## Requirements
+## Requirements and language
 
-- Python 3.10 or newer.
-- Linux, macOS, or another environment with a POSIX-compatible shell. Native Windows hook commands are not currently supported.
-- Codex CLI and/or Claude Code already installed for the integration you select.
-
-The Codex path has been exercised with Codex CLI 0.144.1. Tested Codex versions 0.133.0 and 0.144.1 do not automatically expose plugin-provided root slash commands. Claude Code installation follows the current settings hook and skill layout; validate it in a non-sensitive project before broad rollout.
-
-## First Install
-
-Clone the repository and run the installer from its root:
+Use Python 3.10+ and a POSIX-compatible shell on Linux or macOS. Install the desired host separately; this installer does not download Codex, Claude Code, DSH, or Antigravity. Native Windows shell integration is not provided.
 
 ```bash
 git clone https://github.com/TangGee/doc-phase-guard.git
@@ -18,68 +10,80 @@ cd doc-phase-guard
 python3 install.py --target all
 ```
 
-Use `--target codex` or `--target claude` to install only one integration.
-
-The installer changes local Agent configuration. To inspect the generated files without changing your real home, install into an isolated temporary home:
+`--language en|zh` selects the guard language for every selected target. English (`en`) is the default on every installer run, including upgrades. To retain Chinese, include `--language zh` when reinstalling. Prompts and requested audit declarations use only that language; the parser still accepts existing English or Chinese declarations. This choice does not force translation of project documentation or the user's conversation.
 
 ```bash
-python3 install.py --target all --home "/tmp/doc-phase-guard home" --skip-codex-add
+python3 install.py --target codex --language en
+python3 install.py --target claude --language zh
+python3 install.py --target dsh --language zh
+python3 install.py --target antigravity --language zh
 ```
 
-This is an isolated installation, not a no-write dry run. It creates files under the supplied `--home` path.
+中文用户：安装时加 `--language zh`，省略则使用英文。`--target all` 包含 Codex、Claude、dsh 和 Google Antigravity。升级或切换语言后重新启动宿主会话，让新配置生效。无需在同一次提示里同时输出中英文。
+
+For an isolated installation, use a temporary home. This writes files below that directory; it is not a no-write dry run. Host registration is skipped for custom homes.
+
+```bash
+python3 install.py --target all --home "/tmp/doc-phase-guard home" --language zh \
+  --skip-codex-add --skip-dsh-add --skip-antigravity-install
+```
 
 ## Codex
 
-The installer:
+The installer stages a complete bundle at `~/plugins/doc-phase-guard`, merges the personal marketplace in `~/.agents/plugins/marketplace.json`, and invokes `codex plugin add doc-phase-guard@personal` when available in the real home. `--skip-codex-add` prepares files without registration. Existing marketplace configuration is backed up and unrelated entries are preserved.
 
-- Copies the plugin to `~/plugins/doc-phase-guard`.
-- Adds or updates its entry in `~/.agents/plugins/marketplace.json`.
-- Backs up an existing marketplace file before replacing it atomically.
-- Runs `codex plugin add doc-phase-guard@personal` when installing into the real home and the `codex` command is available.
+The installed manifest appends `.en` or `.zh` to the source version, so a language switch selects a different cache version. Reinstall and start a new session. If the host requests hook trust, review the installed local hook.
 
-Start a new Codex session after installation so the plugin cache is loaded. If Codex requests hook trust, review and approve the local hook.
+Company CLI names and executable paths are supported without shell argument splitting:
 
-Codex goal reminders come from `AGENT_GOAL.md` in the project root. The repository ignores that file by default because goal text can contain project context; do not put credentials or other secrets in it.
+```bash
+python3 install.py --target codex --codex-command ducx --language zh
+```
 
 ## Claude Code
 
-Claude Code installation adds one Stop hook and installs the `doc-phase-guard` skill. It validates and merges settings before replacing the runtime, backs up existing settings, and writes the new JSON atomically. If settings or marketplace JSON is managed through a symlink, the installer updates the resolved target atomically and preserves the link. Rerunning the installer removes older doc-phase-guard Stop hook commands from the same settings file before adding the current command, while preserving unrelated hooks.
-
-Use `/doc-phase-guard <goal>` to set a session goal and `/doc-phase-guard clear` to clear it. Session goals are stored locally as unencrypted JSON under `~/.doc-phase-guard/session-goals`; on POSIX systems the hook enforces mode `0700` for the directory and `0600` for goal files. Do not put secrets in goal text.
-
-Install Claude Code support into a project instead of the user settings:
+The installer adds one SessionStart and one Stop hook to `~/.claude/settings.json`, installs the runtime and catalogs in `~/.doc-phase-guard`, and installs the guard and documentation-initialization skills. It preserves unrelated hooks and settings, backs up JSON before changes, and replaces its own entries on reinstall. Each hook command stores its language, so differently configured scopes retain their selection.
 
 ```bash
-python3 install.py --target claude --claude-scope project --project-dir /path/to/project
+python3 install.py --target claude --claude-scope project --project-dir /path/to/project --language zh
+python3 install.py --target claude --claude-config-dir /path/to/company-claude --language en
 ```
 
-Use `--claude-scope local` for `.claude/settings.local.json`.
+Scopes are `user` (default), `project`, and `local`; local uses `settings.local.json`. `--claude-config-dir` overrides the settings and skills directory. No Claude executable is invoked, so a custom binary name needs no installer flag.
 
-## Verify
+`/doc-phase-guard <goal>` sets a session goal; `/doc-phase-guard clear` clears it. `/doc-phase-guard-init` requests an existing-project documentation baseline.
 
-Run the same local checks as CI:
+## DeepSeek Harness
+
+The installer stages a native bundle in `~/.dsh/plugins/doc-phase-guard` and runs `dsh plugin --profile web add file:<bundle>`. The `file:` dependency is required for package dependencies to be installed.
 
 ```bash
-python3 -m py_compile src/doc_phase_guard_hook.py install.py tests/test_hook.py tests/test_install.py codex-plugin/scripts/doc_phase_guard_hook.py
-python3 tests/test_hook.py
-python3 tests/test_install.py
+python3 install.py --target dsh --dsh-command company-dsh --dsh-profile headless --language zh
 ```
 
-For Codex, run `codex plugin list` and confirm `doc-phase-guard` is installed, then start a new session. For Claude Code, start a new session in a non-sensitive project and confirm a non-Plan final answer without the required audit markers is blocked once.
+Use `--dsh-home` to override the config root, or `DSH_HOME` when installing into the real home. `--skip-dsh-add` only prepares the bundle. The bundle stores its selected language; restart the profile after installation.
 
-## Upgrade And Rollback
+## Google Antigravity
 
-Pull the desired revision and rerun the same installer target:
+Antigravity support is a native plugin with SessionStart and Stop adapters, plus both shared skills. The installer prepares `~/plugins/doc-phase-guard-antigravity`. With the real home and an available CLI it validates the bundle, then invokes `agy plugin install <bundle>`. Google's [plugin guide](https://antigravity.google/docs/build-plugins) describes plugin registration and discovery.
 
 ```bash
-git pull --ff-only
-python3 install.py --target all
+python3 install.py --target antigravity --language en
+python3 install.py --target antigravity --antigravity-command company-agy --language zh
 ```
 
-The installer replaces the copied runtime and plugin files. Before changing existing Claude settings or the personal marketplace, it writes a timestamped sibling backup such as `settings.json.bak.20260711090000123456`, without overwriting an existing backup. To roll back, check out the earlier repository revision, rerun the installer, and restore the relevant settings or marketplace backup if needed.
+Use `--skip-antigravity-install` to prepare without registration. If the command is missing, the installer prints the exact registration command; it does not fall back to a different executable or install the host. Restart the host session after registration. This targets the documented native plugin/hook API shared by current Antigravity surfaces; local validation used official agy 1.5.20, with no authenticated model or GUI session test.
 
-## Uninstall
+反重力安装示例：`python3 install.py --target antigravity --language zh`。公司定制命令用 `--antigravity-command`。本机没有 `agy` 时会准备插件目录并输出手动注册命令，不会自动安装反重力客户端。
 
-For Codex, run `codex plugin remove doc-phase-guard@personal`, remove `~/plugins/doc-phase-guard`, and remove only the `doc-phase-guard` entry from `~/.agents/plugins/marketplace.json`.
+## Goals and verification
 
-For Claude Code, remove Stop hook entries whose command contains `doc_phase_guard_hook.py`, then remove the installed skill directory (`~/.claude/skills/doc-phase-guard` for user scope, or the corresponding project directory). Remove `~/.doc-phase-guard` only when you also want to delete the shared runtime and all stored session goals.
+Codex, DSH, and Antigravity use project `AGENT_GOAL.md` for explicit goal reminders. Keep secrets out of this file and local session state. Ask the agent to use `doc-phase-guard-init` to initialize documentation; installation itself does not initialize project docs.
+
+For Codex, check `codex plugin list --json`; for Antigravity, check `agy plugin list`. Start a new session and verify the selected language. Test a normal task through the first audit reminder and a valid three-part conclusion. See [hook behavior](../technical/hook-behavior.md) for adapters, limits, and Plan Mode differences, and [development](../technical/development.md) for isolated checks.
+
+## Upgrade, rollback, and removal
+
+Pull the desired revision and rerun the relevant target with the intended `--language`. Existing marketplace and Claude settings receive timestamped sibling backups. Restore an earlier source revision and reinstall to roll back; restore settings backups where needed. Generated plugin bundles are replaced as units; failed DSH or Antigravity validation/registration restores the previous bundle, although external host side effects cannot be rolled back by the installer.
+
+Remove Codex with `codex plugin remove doc-phase-guard@personal` and remove its source and marketplace entry. Remove Antigravity with `agy plugin uninstall doc-phase-guard` and then remove its prepared bundle. For Claude, remove this guard's SessionStart/Stop entries and its two skills, preserving unrelated configuration. Remove DSH's registered plugin dependency from the chosen profile before deleting its bundle. Delete `~/.doc-phase-guard` only if you also want to remove its runtime and stored goals.

@@ -4,18 +4,24 @@ This project keeps the Stop hook deterministic and local-first. The hook should 
 
 ## Repository Layout
 
-- `src/doc_phase_guard_hook.py`: shared hook runtime used by Codex and Claude Code installs.
+- `src/doc_phase_guard_hook.py`: shared hook runtime used by all four host integrations.
+- `src/prompts/en.json` and `src/prompts/zh.json`: language catalogs; only the selected catalog is injected.
+- `antigravity-plugin/`: native plugin manifest, hook definitions, and protocol adapter.
+- `dsh-plugin/`: native DSH lifecycle adapter and session projection.
 - `codex-plugin/`: Codex plugin template.
 - `codex-plugin/scripts/doc_phase_guard_hook.py`: wrapper that runs the bundled runtime from `codex-plugin/lib/` after installation.
 - `codex-plugin/skills/doc-phase-guard/SKILL.md`: Codex-facing operating rules.
 - `claude/`: Claude Code settings fragment and slash-command skill source.
-- `install.py`: installer for Codex and Claude Code integrations.
+- `install.py`: installer for Codex, Claude Code, DSH, and Antigravity integrations.
 - `tests/test_hook.py`: fixture-style tests for hook decisions, injected prompts, goal behavior, state security, and Plan Mode bypass.
 - `tests/test_install.py`: isolated install, idempotency, path quoting, failure safety, backup retention, and installed-wrapper smoke tests.
+- `tests/test_language.py`: installed language defaults, switching, scope isolation, translated declarations, and native Claude feedback.
+- `tests/test_antigravity.py`: native hook payloads, trajectory filtering, stop limits, custom commands, and registration rollback.
+- `tests/test_dsh_install.py`, `tests/test_custom_install.py`, and `tests/dsh/`: DSH packaging, custom installation paths, and native lifecycle tests.
 - `.github/`: CI, issue forms, and the pull request template used for public collaboration.
 - `docs/`: project documentation with root and category indexes.
 
-The installer copies `src/doc_phase_guard_hook.py` into the installed Codex plugin runtime and into `~/.doc-phase-guard/` for Claude Code. Change the shared runtime first, then verify install behavior through tests or an isolated temporary-home install.
+The installer packages the shared runtime, both prompt catalogs, and selected language configuration for each target. Claude additionally pins the language on each hook command so scopes do not overwrite each other. Change the shared runtime first, then verify install behavior through tests or an isolated temporary-home install.
 
 ## Local Checks
 
@@ -24,13 +30,19 @@ Run these checks before opening a pull request:
 ```bash
 python3 -m py_compile src/doc_phase_guard_hook.py install.py tests/test_hook.py tests/test_install.py codex-plugin/scripts/doc_phase_guard_hook.py
 python3 tests/test_hook.py
+python3 tests/test_language.py
 python3 tests/test_install.py
+python3 tests/test_dsh_install.py
+python3 tests/test_custom_install.py
+python3 tests/test_antigravity.py
+npm ci --prefix tests/dsh --ignore-scripts --no-audit --no-fund
+npm test --prefix tests/dsh
 ```
 
 Use a temporary home, including a path with spaces, to inspect install output without changing your real environment:
 
 ```bash
-python3 install.py --target all --home "/tmp/doc-phase-guard home" --skip-codex-add
+python3 install.py --target all --home "/tmp/doc-phase-guard home" --skip-codex-add --skip-dsh-add --skip-antigravity-install --language zh
 ```
 
 This command writes a complete isolated installation below the supplied home. It is not a no-write dry run.
@@ -39,7 +51,8 @@ This command writes a complete isolated installation below the supplied home. It
 
 When changing blocking behavior or prompt wording:
 
-- Update `src/doc_phase_guard_hook.py`.
+- Update the shared runtime and both catalogs; preserve equivalent policy while emitting only one language.
+- Keep full operating rules in SessionStart, a compact checklist in Stop, and short retry requirements.
 - Add or update fixture coverage in `tests/test_hook.py`.
 - Update `docs/technical/hook-behavior.md`.
 - Update `codex-plugin/skills/doc-phase-guard/SKILL.md` when model-facing operating rules change.
@@ -62,11 +75,11 @@ When changing repository structure:
 When changing any Codex plugin payload, including its skill, hook configuration, wrapper, or bundled runtime:
 
 - Replace the existing `+codex.<cachebuster>` suffix in `codex-plugin/.codex-plugin/plugin.json`; do not append a second suffix. If the Codex `plugin-creator` development tools are available, use their `update_plugin_cachebuster.py` helper and run `validate_plugin.py` plus the skill quick validator. Otherwise, update the single suffix manually and at minimum run `python3 -m json.tool codex-plugin/.codex-plugin/plugin.json` plus the repository checks above.
-- Copy the updated source with `python3 install.py --target codex --skip-codex-add`, then reinstall it with `codex plugin add doc-phase-guard@personal`.
+- Verify the generated bundle in an isolated home first. When installing into the active system is requested, copy the source with the intended `--language` and register it with `codex plugin add doc-phase-guard@personal`. Installed versions append `.en` or `.zh` to avoid reusing the other language cache.
 - Confirm `codex plugin list --json` reports the new version. With the default Codex home, run the cached wrapper using the commands below, then start a new Codex thread before testing model-facing skill changes.
 
 ```bash
-version=$(python3 -c 'import json; print(json.load(open("codex-plugin/.codex-plugin/plugin.json"))["version"])')
+version=$(python3 -c 'import json; print(json.load(open("codex-plugin/.codex-plugin/plugin.json"))["version"] + ".en")')
 cache="$HOME/.codex/plugins/cache/personal/doc-phase-guard/$version"
 printf '%s\n' '{"hook_event_name":"Other"}' | env PLUGIN_ROOT="$cache" "$cache/scripts/doc_phase_guard_hook.py"
 ```
@@ -87,3 +100,9 @@ Before publishing `main`:
 - Verify an isolated install with a path containing spaces.
 - For a Codex payload change, update the cachebuster and verify the newly cached runtime rather than only the source tree.
 - Confirm the public GitHub repository has a description, topics, private vulnerability reporting, and a successful CI run for the published commit.
+
+## Antigravity verification
+
+Use `python3 install.py --target antigravity --home /tmp/guard-check --language en --skip-antigravity-install` to prepare an isolated bundle, then `agy plugin validate --strict /tmp/guard-check/plugins/doc-phase-guard-antigravity --json`. Registration uses `agy plugin install`; the executable can be overridden with `--antigravity-command`. Local protocol tests execute generated hook commands from the plugin directory. They do not invoke an authenticated model.
+
+Native fixtures follow Google's documented camelCase hook payloads and the `USER_INPUT`, `PLANNER_RESPONSE`, `SYSTEM_MESSAGE`, and tool/error records consumed by the transcript reader embedded in official agy 1.5.20. Keep request identities separate from execution attempts and injected system feedback. Do not continue error, cancellation, limit, or busy-background termination. An unknown transcript cannot provide successful audit evidence. Document any host-runtime verification limitations rather than treating mocked registration as a live model test.

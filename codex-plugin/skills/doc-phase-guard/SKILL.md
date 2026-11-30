@@ -13,7 +13,7 @@ For a user-requested documentation baseline in an existing project, use the sepa
 
 ## Test Guard
 
-SessionStart supplies Chinese and English testing guidance when a session starts, resumes, clears, or compacts. Apply it throughout later turns. Startup alone does not require edits or test execution. The Stop hook requires a separate case-review declaration and rejects task completion paired with incomplete review or necessary maintenance. It validates declarations, not the truth of test results or correctness of cases.
+SessionStart supplies documentation, completion, and testing guidance in the installed language (English by default) when a session starts, resumes, clears, or compacts. Apply it throughout later turns. Startup alone does not require edits or test execution. The Stop hook requires a separate case-review declaration and rejects task completion paired with incomplete review or necessary maintenance. It validates declarations, not the truth of test results or correctness of cases.
 
 - Review unit tests when product behavior is clarified, a feature is added or changed, or a bug is fixed, even without production-code edits. Map confirmed rules and acceptance criteria to affected normal, boundary, and error cases. Reuse sufficient coverage without duplicating cases.
 - Add missing cases and correct obsolete assertions within the authorized scope. Derive expectations from requirements, preserve valid regressions, and check meaningful assertions, mocks that do not bypass tested behavior, and repeatability. Never delete or skip valid cases, weaken assertions, or bless incorrect behavior merely to pass.
@@ -47,25 +47,9 @@ SessionStart supplies Chinese and English testing guidance when a session starts
 
 ## Audit Declarations
 
-After performing the requested audit outside Plan Mode, include exactly one completion declaration, one documentation declaration, and one test declaration as separate plain text lines outside code blocks, quotations, or examples. Keep the labels below; explanations may use the user's language.
+After performing the requested audit outside Plan Mode, include exactly one completion declaration, one documentation declaration, and one test declaration as separate plain text lines outside code blocks, quotations, or examples. Use the exact labels supplied by the active Stop hook in the installation's selected language (`--language en|zh`, default `en`). Do not print both language versions. Reasons may use the user's language. The parser accepts either language for compatibility with existing sessions, but duplicate declarations in two languages are still duplicates.
 
-Completion choices:
-
-- 完成度审计：已完成所有任务
-- 完成度审计：需要用户交互 - specific missing input or authorization
-- 完成度审计：外部阻塞 - specific external condition
-- 完成度审计：用户要求停止 - the user's explicit stop or pause request
-
-Documentation choices:
-
-- 文档审计：已更新 - the knowledge actually synchronized
-- 文档审计：无需更新 - the concrete reason no update is needed or writing is restricted
-
-Test choices:
-
-- 测试审计：已核查 - requirement-to-case mapping, coverage, and necessary maintenance completed
-- 测试审计：无需更新 - concrete grounds for no relevant requirement changes or sufficient existing cases
-- 测试审计：未完成 - unreviewed scope, missing cases, or necessary maintenance still outstanding
+The first Stop requests a compact audit checklist; retries repeat only the conclusion requirements. Full operating rules are supplied at SessionStart. Markers alone do not prove that the goal, documentation, or tests have been verified.
 
 Never combine incomplete case review or maintenance with task completion. Continue required work or declare the specific input, external blocker, or explicit user stop. On resuming implementation after planning, revisit deferred test maintenance as well as documentation. Execution alone cannot substitute for reviewing coverage and correctness.
 

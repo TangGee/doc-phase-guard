@@ -1,0 +1,11 @@
+{
+  "doc-phase-guard": {
+    "enabled": true,
+    "SessionStart": [
+      {"type": "command", "command": "python3 ./scripts/antigravity_hook.py SessionStart", "timeout": 10}
+    ],
+    "Stop": [
+      {"type": "command", "command": "python3 ./scripts/antigravity_hook.py Stop", "timeout": 10}
+    ]
+  }
+}

@@ -1,54 +1,37 @@
 # Hook Behavior
 
-Doc Phase Guard is a Stop hook. It runs when the agent is about to end a turn.
+The shared Python runtime handles documentation, unit-test case review, and task completion locally. It never calls another model, runs project tests, or proves that a model's claims are true.
 
-Plan Mode is skipped. When the hook sees Codex turn context with `collaboration_mode.mode` set to `plan`, or an equivalent hook event field, it allows Stop without injecting an audit prompt or requiring audit markers. As a compatibility fallback for events without mode metadata, it also allows a final response whose complete trimmed content is `<proposed_plan>...</proposed_plan>`.
+## Language and prompt lifecycle
 
-For non-Plan Stop and SubagentStop events, the hook reads the recent transcript tail and validates explicit final-answer markers. The latest assistant answer must include one documentation audit marker:
+`install.py --language en|zh` selects one language, defaulting to English. `src/prompts/en.json` and `src/prompts/zh.json` contain equivalent policy. Only the selected catalog is loaded. Codex, DSH, and Antigravity bundles store the selection in `lib/guard-config.json`; Claude commands set `DOC_PHASE_GUARD_LANGUAGE` individually so scopes can use different languages despite sharing a runtime. The runtime defaults to English without configuration. A process-level `DOC_PHASE_GUARD_LANGUAGE` overrides the adjacent configuration and must be `en` or `zh`. The DSH adapter clears inherited guard variables and uses its bundled configuration.
 
-```text
-文档审计：已更新 - <更新内容>
-文档审计：无需更新 - <原因>
-```
+SessionStart supplies complete documentation, completion, and test rules. It does not inspect transcripts, modify project files, run tests, or clear goals. The first non-Plan Stop in each audit scope requests a compact checklist, even if the first answer already has markers. Retries repeat conclusion requirements without repeating the full operating rules. Explicit goals and deferred Plan reviews are added when applicable.
 
-It must also include one completion audit marker:
+Use the selected language's declarations listed in the [audit workflow](../usage/documentation-workflow.md#required-audit-markers). Both English and Chinese declarations are accepted for existing-session compatibility. Translated declarations are normalized before validation: printing both translations creates duplicate declarations and is rejected. The parser rejects missing, repeated, conflicting, empty, and known placeholder conclusions and ignores fenced code, indented code, and blockquotes. Completed tasks cannot accompany an incomplete test review.
 
-```text
-完成度审计：已完成所有任务
-完成度审计：需要用户交互 - <必须由用户回答/选择/确认且模型无法自主决定的内容>
-完成度审计：外部阻塞 - <缺少权限、外部服务、环境状态等阻塞>
-完成度审计：用户要求停止 - <用户明确暂停/停止的原因>
-```
+## State and stopping
 
-If either marker is missing, the hook blocks the Stop event and injects the phase documentation and completion audit prompt. That prompt tells the agent to re-check the actual work, file changes, latest user request, and current plan before ending, then include one completion audit marker and one documentation audit marker in the final answer. Repeated blocks use a shorter retry prompt.
+Audit scope includes policy version, language, request identity, and explicit goal. A language or policy change requires a new audit. A valid answer after actual continuation allows Stop. Up to three audit prompts are issued per scope; exhaustion stops reinjection without reporting success or clearing goals. State failures also release Stop with a diagnostic rather than entering a loop.
 
-The documentation audit prompt tells the agent not to only maintain documents that already exist. If a change touches a topic whose focused document is missing, the agent should create that document and update the indexes.
+Codex and Claude read a bounded transcript tail of 600,000 bytes, retaining complete JSON records with stable byte-position identities. Tool results, reasoning, and recognized hook messages cannot become user requests or final answers. Claude's native `isMeta: true` messages starting with `Stop hook feedback:` are excluded from request identity, so feedback cannot reset the retry limit. Genuine new user requests, including identical text at a later transcript position, start a new scope.
 
-The prompt routes baseline documentation topics this way:
+Plan Mode bypasses Stop when the host supplies recognized mode metadata. Without mode metadata, an exact `<proposed_plan>...</proposed_plan>` final response is a compatibility bypass. Documentation and test review deferred in Plan Mode are revisited during implementation. Do not infer Plan Mode from tool output. Native Antigravity Stop does not document a plan-mode field, so automatic mode detection is not claimed there; prompts still require respecting discussion-only scope and writing restrictions.
 
-- Installation, enablement, upgrade notes, Agent integration entry points, and user-facing commands belong in `docs/usage/installation.md` or another focused usage document.
-- Documentation audit workflow, completion audit workflow, goal setting, document splitting, and index maintenance belong in `docs/usage/documentation-workflow.md`.
-- Stop hook runtime behavior, blocking rules, prompt semantics, state storage, and agent-specific differences belong in `docs/technical/hook-behavior.md`.
-- Local development, tests, repository structure, release or install verification, and maintainer workflow belong in `docs/technical/development.md`.
+## Goals and storage
 
-The documentation audit prompt names the agent-specific entry document for the three-level index. Codex uses `AGENTS.md`; Claude Code installation sets `DOC_PHASE_GUARD_AGENT_DOC_FILE=CLAUDE.md`, so the injected prompt tells Claude to keep `CLAUDE.md` pointing at `docs/index.md`.
+By default, explicit goals come from project `AGENT_GOAL.md`. The hook uses the supplied workspace or finds the project boundary from cwd. With no explicit goal, the model must review goals from the conversation itself; the hook does not automatically build a goal ledger from natural language.
 
-The completion audit prompt tells the agent to decide whether it can stop before choosing a completion marker. It treats multiple actionable follow-up directions as work the agent should continue autonomously, and tells the agent not to report `完成度审计：已完成所有任务` while also listing actionable next steps, remaining gaps, or follow-up work that belongs to the latest request, current phase goal, promised plan, or injected overall goal. Optional future improvements may be mentioned after completion only when clearly outside that scope. The hook still only enforces explicit markers; it does not run a natural-language contradiction classifier.
+Claude enables session goals through `/doc-phase-guard <goal>`; `/doc-phase-guard clear` clears them, while an empty argument is ignored. Session goals take priority over the project goal. A valid three-part audit declaring completion clears the session goal; user input, external blocking, and user-requested stop preserve it. Codex, DSH, and Antigravity use the project goal file and do not interpret Claude's command. Subagent state is isolated from parent state.
 
-When an explicit goal exists, the hook prepends a final-goal reminder to both the first audit prompt and the retry prompt. The reminder uses `<doc_phase_guard_current_goal>` so the model can treat the tag body as the overall goal without reading the original goal source again. By default, the hook only reads the project-root `AGENT_GOAL.md` file. Session goals are disabled unless the hook process has `DOC_PHASE_GUARD_ENABLE_SESSION_GOAL=1`.
+State is unencrypted JSON in `~/.doc-phase-guard/session-goals`, written atomically with directory mode 0700 and file mode 0600 on POSIX. Reads tighten legacy permissions, reject symlinks and non-regular files, and avoid blocking on FIFOs. Audit state is separated by host, workspace, and session. Transcript contents are not copied to state. Keep secrets out of goal files.
 
-Codex uses the default behavior. Tested Codex versions 0.133.0 and 0.144.1 do not automatically register plugin files as root slash commands, so the Codex integration does not parse `/doc-phase-guard` user messages or `DOC_PHASE_GUARD_SESSION_GOAL` markers. Codex goals come from `AGENT_GOAL.md`.
+## Host adapters
 
-Claude Code installation enables session goals by setting `DOC_PHASE_GUARD_ENABLE_SESSION_GOAL=1` on the Stop hook command and installing a `doc-phase-guard` skill. The skill emits `DOC_PHASE_GUARD_SESSION_GOAL: $ARGUMENTS`, which the hook stores as the current session goal. `/doc-phase-guard clear` or a marker value of `clear` clears the session goal. An empty `/doc-phase-guard` message is ignored instead of clearing the goal.
+- Codex and Claude receive shared `decision: block` and `reason` responses; SessionStart uses `hookSpecificOutput.additionalContext`. The first uses `AGENTS.md` as its documentation entry, the second `CLAUDE.md`.
+- DSH registers native lifecycle events and a session projection, supplies stable request/answer IDs, and translates block responses to steering. Its filesystem skill provider loads the packaged skills; context is restored after compaction.
+- Antigravity uses a native `plugin.json` and named groups in `hooks.json`, with flat SessionStart and Stop handler arrays. Its wrapper maps startup context to `injectSteps[].systemMessage.systemMessage` and a blocked Stop to `decision: continue`. Registration uses `agy plugin validate --strict` and `agy plugin install`. These contracts follow Google's [hook documentation](https://antigravity.google/docs/hooks) and [plugin documentation](https://antigravity.google/docs/build-plugins).
 
-The session goal is stored as unencrypted JSON under `~/.doc-phase-guard/session-goals` using the session id from hook input or transcript metadata, with the transcript path as a fallback key, so resuming the same session can restore the target. The hook writes goals atomically and, on POSIX systems, enforces mode `0700` on the state directory and `0600` on goal files. It tightens permissions on legacy state when read, refuses symlinked state paths instead of following them, and opens state non-blockingly before rejecting non-regular files such as FIFOs. Transcript content is not persisted. Goal text should not contain secrets.
+Antigravity's adapter uses `conversationId`, the first `workspacePaths` entry, and `transcriptPath`. It audits only `terminationReason: model_stop` with `fullyIdle: true`; cancellation, errors, execution limits, and active background work do not trigger forced continuation. It reads native `USER_INPUT` boundaries and final `PLANNER_RESPONSE.content`, excluding thinking, tool calls, tool results, and system feedback. These record fields were checked against the transcript reader bundled in official agy 1.5.20. Request fallback uses `lastUserInput` when the bounded tail has no user record. Missing workspace/session metadata releases Stop with a stderr diagnostic; an unreadable transcript cannot provide successful audit evidence and remains subject to the retry cap. Retry exhaustion is logged to stderr. Multi-workspace goal lookup uses the first workspace only.
 
-If session goals are disabled or absent, the hook reads `AGENT_GOAL.md` from the project root. The repository ignores `AGENT_GOAL.md` by default to reduce accidental publication of project context. If neither source exists, no goal reminder is injected.
-
-Session goals take priority over `AGENT_GOAL.md`. A final answer that contains both a documentation audit marker and `完成度审计：已完成所有任务` clears the session goal. Answers that report user interaction, external blocking, or user-requested stop keep the session goal for later continuation.
-
-Blocked responses omit `systemMessage` so Codex does not show a separate verbose warning line. The hook uses the `reason` field for the injected audit prompt.
-
-The hook no longer tries to infer unfinished work from broad natural-language phrases such as "remaining", "未完成", or "剩余缺口". The model performs the completion judgment; the hook only enforces explicit audit status markers.
-
-The hook fails open for non-Stop events.
+The Antigravity bundle passed official CLI 1.5.20 strict validation and local protocol tests. No authenticated model session or GUI session was exercised. Other events return an allow/empty response without starting an audit.

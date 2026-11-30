@@ -42,6 +42,7 @@ class HookTests(unittest.TestCase):
             if not key.startswith('DOC_PHASE_GUARD_')
         }
         self.environment['DOC_PHASE_GUARD_STATE_DIR'] = str(self.state)
+        self.environment['DOC_PHASE_GUARD_LANGUAGE'] = 'zh'
         self.append(msg('user', '完成登录和退出，并覆盖会话过期。'))
 
     def append(self, *items: dict) -> None:
@@ -78,7 +79,7 @@ class HookTests(unittest.TestCase):
         self.append(msg('user', '<hook_prompt>' + result['reason'] + '</hook_prompt>'))
         return result
 
-    def test_session_start_provides_bilingual_context_without_writes(self) -> None:
+    def test_session_start_provides_selected_context_without_writes(self) -> None:
         for claude in (False, True):
             for source in ('startup', 'resume', 'clear', 'compact', 'fork'):
                 with self.subTest(claude=claude, source=source):
@@ -88,7 +89,7 @@ class HookTests(unittest.TestCase):
                     context = result['hookSpecificOutput']
                     self.assertEqual(context['hookEventName'], 'SessionStart')
                     self.assertIn('单元测试', context['additionalContext'])
-                    self.assertIn('unit tests', context['additionalContext'])
+                    self.assertNotIn('unit tests', context['additionalContext'])
                     self.assertIn('Plan Mode', context['additionalContext'])
                     self.assertNotIn('完成度审计：', context['additionalContext'])
                     self.assertFalse(self.state.exists())
@@ -114,13 +115,13 @@ class HookTests(unittest.TestCase):
         first = self.run_hook()
         self.assertEqual(first['decision'], 'block')
         self.assertIn('单元测试', first['reason'])
-        self.assertIn('unit tests', first['reason'])
+        self.assertNotIn('unit tests', first['reason'])
         self.append(msg('user', '<hook_prompt>' + first['reason'] + '</hook_prompt>'))
         self.append(msg('assistant', '继续核对测试。'))
         retry = self.run_hook()
         self.assertEqual(retry['decision'], 'block')
-        self.assertIn('单元测试', retry['reason'])
-        self.assertIn('unit tests', retry['reason'])
+        self.assertIn('测试审计', retry['reason'])
+        self.assertNotIn('unit tests', retry['reason'])
         self.append(msg('assistant', COMPLETE))
         self.assertTrue(self.run_hook()['suppressOutput'])
 
@@ -324,7 +325,7 @@ class HookTests(unittest.TestCase):
         self.assertIn('实现登录和退出。', result['reason'])
 
     def test_model_must_review_requirements_readers_and_evidence(self) -> None:
-        prompt = self.begin_audit()['reason']
+        prompt = self.run_hook(hook_event_name='SessionStart')['hookSpecificOutput']['additionalContext']
         for phrase in (
             '已确认需求', '当前实现', '待确认想法', '验收条件', '使用者', '产品人员',
             '测试', '运维', '部署', '删除失效说明', '同一事实集中维护', '验证证据',

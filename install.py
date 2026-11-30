@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install Doc Phase Guard for Codex, Claude Code, and DeepSeek Harness."""
+"""Install Doc Phase Guard for Codex, Claude Code, DeepSeek Harness, and Antigravity."""
 
 from __future__ import annotations
 
@@ -125,12 +125,28 @@ def replace_directory(
             shutil.rmtree(temporary)
 
 
-def prepare_codex_plugin(target: Path) -> None:
-    lib = target / "lib"
-    lib.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(ROOT / "src" / "doc_phase_guard_hook.py", lib / "doc_phase_guard_hook.py")
+def validate_language(language: str) -> str:
+    if language not in {"en", "zh"}:
+        raise ValueError("language must be en or zh")
+    return language
+
+
+def prepare_runtime(target: Path, language: str) -> None:
+    validate_language(language)
+    target.mkdir(parents=True, exist_ok=True)
+    copy_file_atomic(ROOT / "src" / "doc_phase_guard_hook.py", target / "doc_phase_guard_hook.py", 0o755)
+    with replace_directory(ROOT / "src" / "prompts", target / "prompts"):
+        pass
+    write_json(target / "guard-config.json", {"language": language})
+
+
+def prepare_codex_plugin(target: Path, language: str = "en") -> None:
+    prepare_runtime(target / "lib", language)
     (target / "scripts" / "doc_phase_guard_hook.py").chmod(0o755)
-    (lib / "doc_phase_guard_hook.py").chmod(0o755)
+    manifest = target / ".codex-plugin" / "plugin.json"
+    data = load_json(manifest, {})
+    data["version"] += "." + language
+    write_json(manifest, data)
 
 
 def personal_marketplace_data(home: Path) -> dict[str, Any]:
@@ -165,14 +181,15 @@ def executable_name(value: str) -> str:
     return os.path.expanduser(value)
 
 
-def install_codex(home: Path, skip_codex_add: bool, codex_command: str = "codex") -> None:
+def install_codex(home: Path, skip_codex_add: bool, codex_command: str = "codex", language: str = "en") -> None:
+    validate_language(language)
     codex_command = executable_name(codex_command)
     command = [codex_command, "plugin", "add", f"{PLUGIN_NAME}@personal"]
     manual = shlex.join(command)
     data = personal_marketplace_data(home)
     marketplace = home / ".agents" / "plugins" / "marketplace.json"
     target = home / "plugins" / PLUGIN_NAME
-    with replace_directory(ROOT / "codex-plugin", target, prepare_codex_plugin):
+    with replace_directory(ROOT / "codex-plugin", target, lambda path: prepare_codex_plugin(path, language)):
         backup(marketplace)
         write_json(marketplace, data)
     print(f"Installed Codex plugin source: {target}")
@@ -261,7 +278,9 @@ def merge_hook(settings: dict[str, Any], event_name: str, command: str) -> dict[
 
 def install_claude(
     home: Path, scope: str, project_dir: Path, config_dir: Path | None = None,
+    language: str = "en",
 ) -> None:
+    validate_language(language)
     runtime_dir = home / ".doc-phase-guard"
     runtime = runtime_dir / "doc_phase_guard_hook.py"
 
@@ -274,13 +293,14 @@ def install_claude(
     command = (
         "DOC_PHASE_GUARD_ENABLE_SESSION_GOAL=1 "
         "DOC_PHASE_GUARD_AGENT_DOC_FILE=CLAUDE.md "
+        f"DOC_PHASE_GUARD_LANGUAGE={language} "
         f"python3 {shlex.quote(str(runtime))}"
     )
     for event_name in ("Stop", "SessionStart"):
         merge_hook(settings, event_name, command)
 
     backup(settings_path)
-    copy_file_atomic(ROOT / "src" / "doc_phase_guard_hook.py", runtime, 0o755)
+    prepare_runtime(runtime_dir, language)
     write_json(settings_path, settings)
     print(f"Installed Claude Code SessionStart and Stop hooks in: {settings_path}")
 
@@ -295,10 +315,8 @@ def install_claude(
         print(f"Installed Claude Code skill in: {skill_target}")
 
 
-def prepare_dsh_plugin(target: Path) -> None:
-    runtime = target / "lib" / "doc_phase_guard_hook.py"
-    runtime.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(ROOT / "src" / "doc_phase_guard_hook.py", runtime)
+def prepare_dsh_plugin(target: Path, language: str = "en") -> None:
+    prepare_runtime(target / "lib", language)
     for name in (PLUGIN_NAME, f"{PLUGIN_NAME}-init"):
         shutil.copytree(
             ROOT / "codex-plugin" / "skills" / name,
@@ -308,14 +326,16 @@ def prepare_dsh_plugin(target: Path) -> None:
 
 def install_dsh(
     home: Path, dsh_home: Path, profile: str, skip_dsh_add: bool, dsh_command: str = "dsh",
+    language: str = "en",
 ) -> None:
+    validate_language(language)
     dsh_command = executable_name(dsh_command)
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", profile):
         raise ValueError("DSH profile must be a name, not a path or option")
     target = dsh_home / "plugins" / PLUGIN_NAME
     command = [dsh_command, "plugin", "--profile", profile, "add", f"file:{target}"]
     manual = f"DSH_HOME={shlex.quote(str(dsh_home))} {shlex.join(command)}"
-    with replace_directory(ROOT / "dsh-plugin", target, prepare_dsh_plugin):
+    with replace_directory(ROOT / "dsh-plugin", target, lambda path: prepare_dsh_plugin(path, language)):
         if not skip_dsh_add and home == Path.home().resolve() and shutil.which(dsh_command):
             subprocess.run(command, env={**os.environ, "DSH_HOME": str(dsh_home)}, check=True)
             print(f"Registered DSH plugin for profile: {profile}; restart that profile to load changes.")
@@ -324,9 +344,39 @@ def install_dsh(
     print(f"Installed DSH plugin bundle: {target}")
 
 
+def prepare_antigravity_plugin(target: Path, language: str = "en") -> None:
+    prepare_runtime(target / "lib", language)
+    for name in (PLUGIN_NAME, f"{PLUGIN_NAME}-init"):
+        shutil.copytree(ROOT / "codex-plugin" / "skills" / name,
+                        target / "skills" / name, ignore=COPY_IGNORE)
+
+
+def install_antigravity(
+    home: Path, skip_install: bool, command: str = "agy", language: str = "en",
+) -> None:
+    validate_language(language)
+    command = executable_name(command)
+    target = home / "plugins" / f"{PLUGIN_NAME}-antigravity"
+    install_command = [command, "plugin", "install", str(target)]
+    with replace_directory(ROOT / "antigravity-plugin", target,
+                           lambda path: prepare_antigravity_plugin(path, language)):
+        if not skip_install and home == Path.home().resolve() and shutil.which(command):
+            subprocess.run([command, "plugin", "validate", "--strict", str(target)], check=True)
+            subprocess.run(install_command, check=True)
+        else:
+            print(f"Antigravity registration skipped; run in the target environment: {shlex.join(install_command)}")
+    print(f"Installed Antigravity plugin bundle: {target}")
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--target", choices=["codex", "claude", "dsh", "all"], default="all")
+    parser.add_argument("--language", choices=["en", "zh"], default="en",
+                        help="Guard prompt and audit declaration language (default: en)")
+    parser.add_argument("--target", choices=["codex", "claude", "dsh", "antigravity", "all"], default="all")
+    parser.add_argument("--antigravity-command", type=executable_name, default="agy",
+                        help="Antigravity-compatible executable name or path (default: agy)")
+    parser.add_argument("--skip-antigravity-install", action="store_true",
+                        help="Prepare the Antigravity bundle without registering it")
     parser.add_argument("--home", type=Path, default=Path.home())
     parser.add_argument("--claude-scope", choices=["user", "project", "local"], default="user")
     parser.add_argument(
@@ -354,16 +404,18 @@ def main() -> int:
     home = args.home.expanduser().resolve()
     project_dir = args.project_dir.expanduser().resolve()
     if args.target in {"codex", "all"}:
-        install_codex(home, args.skip_codex_add, args.codex_command)
+        install_codex(home, args.skip_codex_add, args.codex_command, args.language)
     if args.target in {"claude", "all"}:
         config_dir = args.claude_config_dir.expanduser().resolve() if args.claude_config_dir is not None else None
-        install_claude(home, args.claude_scope, project_dir, config_dir)
+        install_claude(home, args.claude_scope, project_dir, config_dir, args.language)
     if args.target in {"dsh", "all"}:
         default_dsh_home = (
             os.environ.get("DSH_HOME") if home == Path.home().resolve() else None
         ) or home / ".dsh"
         dsh_home = (args.dsh_home or Path(default_dsh_home)).expanduser().resolve()
-        install_dsh(home, dsh_home, args.dsh_profile, args.skip_dsh_add, args.dsh_command)
+        install_dsh(home, dsh_home, args.dsh_profile, args.skip_dsh_add, args.dsh_command, args.language)
+    if args.target in {"antigravity", "all"}:
+        install_antigravity(home, args.skip_antigravity_install, args.antigravity_command, args.language)
     return 0
 
 

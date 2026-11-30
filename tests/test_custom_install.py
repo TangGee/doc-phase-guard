@@ -111,7 +111,7 @@ class CustomInstallTests(unittest.TestCase):
         self.assertFalse((self.home / '.claude').exists())
 
     def test_empty_commands_fail_before_installation(self):
-        for flag in ('--codex-command', '--dsh-command'):
+        for flag in ('--codex-command', '--dsh-command', '--antigravity-command'):
             result = subprocess.run([
                 'python3', str(ROOT / 'install.py'), '--target', 'all', '--home', str(self.home), flag, ' ',
             ], text=True, capture_output=True)

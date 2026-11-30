@@ -92,7 +92,7 @@ test('native Cordis mounting registers lifecycle handlers and disposes them', as
   assert.equal(contexts.length, 1);
   await ctx.serial('agent/turn-stopping', { agent, turn: 1 });
   assert.equal(contexts.length, 2);
-  assert.match(contexts[1].content[0].text, /测试审计/);
+  assert.match(contexts[1].content[0].text, /Test audit/);
   await mounted.dispose();
   await ctx.parallel('agent/created', { agent, source: 'resume' });
   assert.equal(contexts.length, 2);
@@ -111,7 +111,7 @@ test('real dsh session projection feeds startup and Stop continuation', async t 
   f.answer(done);
   await f.stop();
   assert.equal(f.steered.length, 1);
-  assert.match(f.steered[0].content[0].text, /测试审计/);
+  assert.match(f.steered[0].content[0].text, /Test audit/);
   f.answer(done);
   await f.stop();
   assert.equal(f.steered.length, 1);
@@ -165,7 +165,7 @@ test('planning bypasses Stop and execution revisits deferred audits', async t =>
   f.appendUser('Implement it.');
   f.answer(done);
   await f.stop();
-  assert.match(f.steered[0].content[0].text, /此前规划阶段的测试审计尚未完成/);
+  assert.match(f.steered[0].content[0].text, /Test review deferred in Plan Mode remains pending/);
 });
 
 test('retry cap warns without endless steering', async t => {
@@ -176,7 +176,7 @@ test('retry cap warns without endless steering', async t => {
     await f.stop();
   }
   assert.equal(f.steered.length, 3);
-  assert.ok(f.warnings.some(text => text.includes('审计未通过')));
+  assert.ok(f.warnings.some(text => text.includes('audit has not passed')));
 });
 
 test('compaction reinjects guidance once on the next entered step', async t => {

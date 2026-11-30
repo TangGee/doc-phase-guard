@@ -6,21 +6,23 @@ When a non-Plan turn is about to end, the agent must decide whether the work cha
 
 ## Required Audit Markers
 
-Final answers outside Plan Mode must include one documentation audit marker:
+Final answers outside Plan Mode declare exactly one completion, documentation, and test conclusion using the installed language. English is the default. Put declarations on separate plain lines outside quotes and code blocks; include a concrete reason after ` - ` except for successful completion. Do not print both translations.
 
-```text
-文档审计：已更新 - <更新内容>
-文档审计：无需更新 - <原因>
-```
+| English | Chinese |
+| --- | --- |
+| `Completion audit: Completed all tasks` | `完成度审计：已完成所有任务` |
+| `Completion audit: Needs user input - reason` | `完成度审计：需要用户交互 - 原因` |
+| `Completion audit: Externally blocked - reason` | `完成度审计：外部阻塞 - 原因` |
+| `Completion audit: Stopped by user - reason` | `完成度审计：用户要求停止 - 原因` |
+| `Documentation audit: Updated - changes` | `文档审计：已更新 - 更新内容` |
+| `Documentation audit: No update needed - reason` | `文档审计：无需更新 - 原因` |
+| `Test audit: Reviewed - evidence` | `测试审计：已核查 - 核查依据` |
+| `Test audit: No update needed - reason` | `测试审计：无需更新 - 原因` |
+| `Test audit: Incomplete - remaining work` | `测试审计：未完成 - 未完成内容` |
 
-They must also include one completion audit marker:
+Reviewed means case coverage and correctness were checked, not that tests ran or passed. Review normal, boundary, and error scenarios against confirmed requirements, preserve valid regression protection, and maintain necessary cases. Decide execution independently from changes and project rules; report actual commands and results if run. Incomplete case review cannot accompany task completion. Discussion-only turns should identify pending scenarios without claiming implementation is complete.
 
-```text
-完成度审计：已完成所有任务
-完成度审计：需要用户交互 - <必须由用户回答/选择/确认且模型无法自主决定的内容>
-完成度审计：外部阻塞 - <缺少权限、外部服务、环境状态等阻塞>
-完成度审计：用户要求停止 - <用户明确暂停/停止的原因>
-```
+文档、目标和测试分别审计。默认使用英文标记；安装时指定 `--language zh` 使用中文。用例核查不等于执行通过，无需每轮运行全量测试。用户限制写文档时说明限制及待同步知识，不能把缺失知识描述为已经更新。
 
 The agent should choose the completion marker after checking the latest request, current phase goal, promised plan, explicit overall goal, file changes, and verification results. It should continue working when actionable implementation, repair, testing, verification, or documentation work remains.
 

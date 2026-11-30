@@ -157,7 +157,7 @@ def main() -> int:
                 context = json.loads(start.stdout)["hookSpecificOutput"]
                 assert context["hookEventName"] == "SessionStart"
                 assert "unit tests" in context["additionalContext"]
-                assert "单元测试" in context["additionalContext"]
+                assert "单元测试" not in context["additionalContext"]
                 assert not start_state.exists()
 
         for command in (configured_command, commands[0]):
@@ -184,7 +184,7 @@ def main() -> int:
                 capture_output=True, check=True, env=runtime_env,
             )
             assert json.loads(second.stdout)["decision"] == "block"
-            assert "测试审计" in json.loads(second.stdout)["reason"]
+            assert "Test audit" in json.loads(second.stdout)["reason"]
             event["last_assistant_message"] += "\n测试审计：已核查 - 安装后 wrapper 用例覆盖三项审计及旧结论拒绝场景，本轮未运行项目测试。"
             third = subprocess.run(
                 ["sh", "-c", command], input=json.dumps(event), text=True,
@@ -319,8 +319,15 @@ def main() -> int:
                 raise OSError("simulated rollback failure")
             return original_replace(source, destination)
 
+        original_write_json = installer.write_json
+
+        def fail_marketplace(path, value):
+            if path == marketplace_file:
+                raise OSError("simulated config failure")
+            return original_write_json(path, value)
+
         with (
-            patch.object(installer, "write_json", side_effect=OSError("simulated config failure")),
+            patch.object(installer, "write_json", side_effect=fail_marketplace),
             patch.object(installer.os, "replace", side_effect=fail_restore),
         ):
             try:
