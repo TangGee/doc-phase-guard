@@ -20,7 +20,10 @@ def handle(event: dict, name: str) -> dict:
         return {'injectSteps': [{'systemMessage': {
             'systemMessage': output['hookSpecificOutput']['additionalContext'],
         }}]}
-    if name != 'Stop' or event.get('terminationReason') != 'model_stop' or event.get('fullyIdle') is not True:
+    # Native normal completion is NO_TOOL_CALL; other reasons can represent
+    # cancellation, resource limits, errors, or an intentional terminal action.
+    if (name != 'Stop' or event.get('terminationReason') != 'NO_TOOL_CALL'
+            or event.get('fullyIdle') is not True or event.get('error')):
         return {}
     session = event.get('conversationId')
     workspaces = event.get('workspacePaths')

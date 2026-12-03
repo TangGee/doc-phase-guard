@@ -34,7 +34,9 @@ class AntigravityTests(unittest.TestCase):
         self.env['DOC_PHASE_GUARD_STATE_DIR'] = str(self.home / 'state')
         self.payload = {'conversationId': 'native-session', 'workspacePaths': [str(self.workspace)],
                         'transcriptPath': str(self.transcript), 'lastUserInput': 'Complete the feature.',
-                        'executionNum': 0, 'terminationReason': 'model_stop', 'fullyIdle': True}
+                        'executionNum': 0, 'terminationReason': 'NO_TOOL_CALL', 'fullyIdle': True,
+                        'continuationActive': False, 'hookEventName': 'Stop',
+                        'cwd': str(self.workspace), 'error': ''}
         self.install()
 
     def install(self, language='en'):
@@ -75,7 +77,7 @@ class AntigravityTests(unittest.TestCase):
         self.assertIn('Verify the required feature.', result['reason'])
         self.append('SYSTEM_MESSAGE', result['reason'], step_index=2)
         self.append('PLANNER_RESPONSE', COMPLETE, step_index=3, tool_calls=[])
-        self.assertEqual(self.hook(executionNum=1)[0], {})
+        self.assertEqual(self.hook(executionNum=1, continuationActive=True)[0], {})
         self.append('USER_INPUT', self.payload['lastUserInput'], step_index=4)
         self.append('PLANNER_RESPONSE', COMPLETE, step_index=5)
         self.assertEqual(self.hook(executionNum=2)[0]['decision'], 'continue')
@@ -86,7 +88,7 @@ class AntigravityTests(unittest.TestCase):
         self.append('USER_INPUT', 'Implement feature.')
         for i in range(4):
             self.append('PLANNER_RESPONSE', 'No audit yet.', step_index=i * 2 + 1)
-            result, stderr = self.hook(executionNum=i)
+            result, stderr = self.hook(executionNum=i, continuationActive=i > 0)
             if i < 3:
                 self.assertEqual(result['decision'], 'continue')
                 self.append('SYSTEM_MESSAGE', result['reason'])
@@ -96,11 +98,32 @@ class AntigravityTests(unittest.TestCase):
         self.assertEqual(goal.read_text(), 'Still pending.')
 
     def test_errors_limits_cancellation_and_background_work_are_not_restarted(self):
-        for reason in ('error', 'max_steps_exceeded', 'user_cancelled', 'unknown'):
+        for reason in ('ERROR', 'MAX_INVOCATIONS', 'MAX_FORCED_INVOCATIONS',
+                       'MAX_TOKEN_BUDGET_EXCEEDED', 'USER_CANCELED', 'TERMINAL_STEP_TYPE',
+                       'TERMINAL_CUSTOM_HOOK', 'INJECTED_RESPONSE', 'unknown', 'model_stop', None):
             self.assertEqual(self.hook(terminationReason=reason)[0], {})
         for idle in (False, None, 'true'):
             self.assertEqual(self.hook(fullyIdle=idle)[0], {})
         self.assertFalse((self.home / 'state').exists())
+
+    def test_reported_error_never_forces_continuation(self):
+        self.assertEqual(self.hook(error='Model invocation failed.')[0], {})
+        self.assertFalse((self.home / 'state').exists())
+
+    def test_documented_normal_stop_triggers_audit_in_both_languages(self):
+        for language in ('en', 'zh'):
+            with self.subTest(language=language):
+                self.install(language)
+                self.append('USER_INPUT', 'Finish the requested change.')
+                self.append('PLANNER_RESPONSE', 'Done.', tool_calls=[])
+                output, _ = self.hook(conversationId=language)
+                self.assertEqual(output.get('decision'), 'continue')
+                if language == 'en':
+                    self.assertIn('Test audit:', output['reason'])
+                    self.assertNotRegex(output['reason'], r'[\u4e00-\u9fff]')
+                else:
+                    self.assertIn('测试审计', output['reason'])
+                    self.assertNotIn('Test audit:', output['reason'])
 
     def test_tools_reasoning_and_prior_turn_answers_cannot_supply_markers(self):
         cases = [

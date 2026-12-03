@@ -72,9 +72,17 @@ python3 install.py --target antigravity --language en
 python3 install.py --target antigravity --antigravity-command company-agy --language zh
 ```
 
-Use `--skip-antigravity-install` to prepare without registration. If the command is missing, the installer prints the exact registration command; it does not fall back to a different executable or install the host. Restart the host session after registration. This targets the documented native plugin/hook API shared by current Antigravity surfaces; local validation used official agy 1.5.20, with no authenticated model or GUI session test.
+Use `--skip-antigravity-install` to prepare without registration. If the command is missing, the installer prints the exact registration command; it does not fall back to a different executable or install the host. Restart the host session after registration. This targets the documented native plugin/hook API shared by current Antigravity surfaces; version 0.1.1 was validated and installed with official agy 1.5.23, and its installed hooks were exercised with native protocol fixtures; no authenticated model or GUI session was tested.
 
 反重力安装示例：`python3 install.py --target antigravity --language zh`。公司定制命令用 `--antigravity-command`。本机没有 `agy` 时会准备插件目录并输出手动注册命令，不会自动安装反重力客户端。
+
+### Antigravity troubleshooting
+
+If no guard is visible, run `agy plugin list --json` in the same environment where you run the agent. Confirm `doc-phase-guard` is installed and enabled. An empty list means that CLI environment has not registered the plugin; installing for Codex does not install it for Antigravity. Rerun the Antigravity installer with the intended language and executable, then start a new conversation: SessionStart fires only for a new conversation.
+
+Version 0.1.1 fixes the Stop filter to accept the documented `NO_TOOL_CALL` reason. Version 0.1.0 incorrectly checked `model_stop`, so ordinary native completion could skip the audit even with the plugin installed. Update from the fixed repository revision and reinstall. Errors, cancellation, resource limits, and active background work intentionally do not force continuation. A startup rule may be supplied as internal context rather than displayed as a separate chat message; lack of a visible startup message alone does not prove the hook failed.
+
+中文排障：在实际运行 agy 的环境中执行 `agy plugin list --json`，核对插件是否安装、启用及版本。旧版 0.1.0 的结束事件过滤值错误，需升级到 0.1.1 后重新安装并新建会话。仅安装 Codex 版本不会安装 agy 版本；启动规则可能作为内部上下文注入，不一定单独显示在聊天窗口中。
 
 ## Goals and verification
 
