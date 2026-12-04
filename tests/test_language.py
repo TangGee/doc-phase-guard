@@ -75,6 +75,9 @@ class LanguageTests(unittest.TestCase):
                                       last_assistant_message='Still no audit.')
                     self.assertEqual(retry['decision'], 'block')
                     self.assert_language(retry['reason'], language)
+                    for output in (first, retry):
+                        for required in ('docs/index.md', 'AGENT_GOAL.md', 'mock'):
+                            self.assertIn(required, output['reason'])
                     self.assertLess(len(retry['reason']), len(first['reason']))
                     answer = COMPLETE if language == 'en' else CHINESE
                     allowed = self.hook(command, session_id=session, stop_hook_active=True,
@@ -89,6 +92,47 @@ class LanguageTests(unittest.TestCase):
         result = self.install('--language', '../fr', check=False)
         self.assertEqual(result.returncode, 2)
         self.assertFalse(self.home.exists())
+
+    def test_stop_and_retry_are_self_contained_without_startup_context(self):
+        requirements = {
+            'en': ('category indexes', 'pending requirements', 'acceptance criteria',
+                   'normal, boundary, and error', 'mocks', 'repeatability',
+                   'weaken assertions', 'full suite', 'actual commands',
+                   'Plan Mode', 'latest confirmed conversation', 'AGENT_GOAL.md'),
+            'zh': ('分类索引', '未实现', '验收条件', '正常、边界、异常',
+                   'mock', '稳定可重复', '削弱断言', '全量', '实际命令',
+                   'Plan Mode', '最新确认的对话', 'AGENT_GOAL.md'),
+        }
+        for language, phrases in requirements.items():
+            self.env['DOC_PHASE_GUARD_LANGUAGE'] = language
+            for attempt in range(2):
+                with self.subTest(language=language, attempt=attempt):
+                    output = self.hook(session_id='standalone-' + language,
+                                       last_assistant_message='No audit yet.')
+                    self.assertEqual(output['decision'], 'block')
+                    prompt = output['reason']
+                    self.assert_language(prompt, language)
+                    for phrase in (*phrases, 'AGENTS.md', 'docs/index.md'):
+                        self.assertIn(phrase, prompt)
+                    self.assertEqual(prompt.count('docs/index.md'), 1)
+                    self.assertNotIn('<doc_phase_guard_current_goal source=', prompt)
+            self.assertFalse((self.base / 'AGENT_GOAL.md').exists())
+
+    def test_stop_reads_configured_goal_and_refreshes_it_on_retry(self):
+        self.env['DOC_PHASE_GUARD_GLOBAL_GOAL_FILE'] = 'PROJECT_GOAL.md'
+        goal = self.base / 'PROJECT_GOAL.md'
+        goal.write_text('Implement the confirmed login rules.')
+        first = self.hook(last_assistant_message='Done.')['reason']
+        self.assertIn('PROJECT_GOAL.md', first)
+        self.assertIn('Implement the confirmed login rules.', first)
+        self.assertNotIn('{GOAL_FILE}', first)
+        retry = self.hook(last_assistant_message='Not reviewed.')['reason']
+        self.assertIn('Implement the confirmed login rules.', retry)
+        goal.write_text('Implement login and session expiry.')
+        changed = self.hook(last_assistant_message=COMPLETE, stop_hook_active=True)
+        self.assertEqual(changed['decision'], 'block')
+        self.assertIn('Implement login and session expiry.', changed['reason'])
+        self.assertNotIn('Implement the confirmed login rules.', changed['reason'])
 
     def test_language_switch_requires_a_fresh_audit(self):
         self.assertEqual(self.hook(last_assistant_message=COMPLETE)['decision'], 'block')

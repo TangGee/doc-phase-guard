@@ -52,7 +52,7 @@ This command writes a complete isolated installation below the supplied home. It
 When changing blocking behavior or prompt wording:
 
 - Update the shared runtime and both catalogs; preserve equivalent policy while emitting only one language.
-- Keep full operating rules in SessionStart, a compact checklist in Stop, and short retry requirements.
+- Keep startup guidance and self-contained Stop/retry checklists. Both Stop paths must preserve documentation indexes, goal-source handling, meaningful tests, execution limits, and user restrictions without relying on SessionStart. Test both languages directly without a startup event; retain retry limits and feedback filtering.
 - Add or update fixture coverage in `tests/test_hook.py`.
 - Update `docs/technical/hook-behavior.md`.
 - Update `codex-plugin/skills/doc-phase-guard/SKILL.md` when model-facing operating rules change.

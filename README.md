@@ -40,7 +40,7 @@ python3 install.py --target antigravity --language zh
 
 ### 工作方式
 
-SessionStart 提供完整规则；首次 Stop 使用精简核对清单，即使回答已经带标记，也会要求一次审计；重试只保留结论要求。每个审计范围最多提醒三次，超过后停止重复注入并报告审计未通过。
+SessionStart 提供工作规则；首次 Stop 和重试均携带可独立执行的文档、目标和测试清单，包含分级索引、目标来源、用例质量及执行范围，不依赖启动上下文。首次 Stop 即使回答已经带标记，也会要求一次审计。每个审计范围最多提醒三次，超过后停止重复注入并报告审计未通过。
 
 中文安装的正常完成示例：
 
@@ -102,7 +102,7 @@ Custom executables use `--codex-command`, `--dsh-command`, or `--antigravity-com
 
 ### Audit lifecycle
 
-SessionStart provides full rules. The first Stop requests a compact audit checklist, including when an answer already has markers. Retries repeat conclusion requirements without the full policy. After three unsuccessful reminders in the same audit scope, the hook stops reinjection and reports that the audit did not pass.
+SessionStart provides operating rules. Both the first Stop and retries include a self-contained checklist covering documentation indexes, goal sources, case quality, and execution scope without relying on startup context. The first Stop requests an audit even when an answer already has markers. After three unsuccessful reminders in the same audit scope, the hook stops reinjection and reports that the audit did not pass.
 
 A completed English audit might look like:
 

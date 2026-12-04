@@ -32,7 +32,7 @@ AGENT_DOC_FILE = os.environ.get(
 
 DOC_AUDIT_PROMPT_MARKER = "阶段性文档审计和完成度审计"
 MAX_AUDIT_ATTEMPTS = 3
-AUDIT_POLICY_VERSION = 4
+AUDIT_POLICY_VERSION = 5
 DOC_AUDIT_DONE_RE = re.compile(r"文档审计[ \t]*[:：][ \t]*(已更新|无需更新)[ \t]*[-:：][ \t]*(\S.*)")
 TEST_AUDIT_RE = re.compile(r"测试审计[ \t]*[:：][ \t]*(已核查|无需更新|未完成)[ \t]*[-:：][ \t]*(\S.*)")
 COMPLETION_AUDIT_DONE_RE = re.compile(r"完成度审计[ \t]*[:：][ \t]*(已完成所有任务)[。.]?")
@@ -56,13 +56,17 @@ def load_messages() -> tuple[str, dict[str, str]]:
     if language not in {"en", "zh"}:
         raise ValueError("DOC_PHASE_GUARD_LANGUAGE must be en or zh")
     messages = json.loads((runtime / "prompts" / f"{language}.json").read_text(encoding="utf-8"))
-    return language, {key: value.replace("{AGENT_DOC_FILE}", AGENT_DOC_FILE) for key, value in messages.items()}
+    return language, {
+        key: value.replace("{AGENT_DOC_FILE}", AGENT_DOC_FILE).replace("{GOAL_FILE}", GLOBAL_GOAL_FILE)
+        for key, value in messages.items()
+    }
 
 
 LANGUAGE, MESSAGES = load_messages()
 SESSION_START_PROMPT = MESSAGES["startup_intro"] + "\n\n" + MESSAGES["rules"]
-DOC_AUDIT_PROMPT = MESSAGES["stop"] + "\n\n" + MESSAGES["declarations"]
-DOC_AUDIT_RETRY_PROMPT = MESSAGES["retry"] + "\n\n" + MESSAGES["declarations"]
+AUDIT_INSTRUCTIONS = MESSAGES["audit_checklist"] + "\n\n" + MESSAGES["declarations"]
+DOC_AUDIT_PROMPT = MESSAGES["stop"] + "\n\n" + AUDIT_INSTRUCTIONS
+DOC_AUDIT_RETRY_PROMPT = MESSAGES["retry"] + "\n\n" + AUDIT_INSTRUCTIONS
 
 
 def load_stdin() -> dict[str, Any]:

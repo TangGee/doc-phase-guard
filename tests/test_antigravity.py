@@ -118,6 +118,8 @@ class AntigravityTests(unittest.TestCase):
                 self.append('PLANNER_RESPONSE', 'Done.', tool_calls=[])
                 output, _ = self.hook(conversationId=language)
                 self.assertEqual(output.get('decision'), 'continue')
+                for required in ('docs/index.md', 'AGENT_GOAL.md', 'mock'):
+                    self.assertIn(required, output['reason'])
                 if language == 'en':
                     self.assertIn('Test audit:', output['reason'])
                     self.assertNotRegex(output['reason'], r'[\u4e00-\u9fff]')

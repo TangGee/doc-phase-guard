@@ -4,6 +4,14 @@ Doc Phase Guard expects coding agents to keep project documentation useful while
 
 When a non-Plan turn is about to end, the agent must decide whether the work changed anything a future user, operator, maintainer, or agent needs to know. If it did, the agent should update or create the focused document before giving the final answer.
 
+## Audit checklist
+
+Both the first Stop and subsequent audit reminders contain a standalone checklist. Read the project entry document and affected docs, verify the root/category/topic index chain, synchronize confirmed knowledge, and remove stale or duplicate facts. Compare the effective goal block and latest user instructions against implementation and acceptance evidence. A reference to a goal filename in the checklist does not mean a goal was loaded; without a block, use the confirmed conversation rather than inventing file contents or creating a goal file just for the audit.
+
+Review requirement-to-case coverage, behavioral assertions, mocks, repeatability, and valid regression protection. Select test execution separately according to affected behavior and project rules, reporting actual commands and results. Respect discussion-only scope, Plan Mode, and writing/execution restrictions. The declarations below summarize this work; they are not the work itself.
+
+首次 Stop 和重试均保留完整必要检查项，不依赖启动提示：核对文档分级索引和现状知识、目标来源与验收证据、用例覆盖与断言质量，并区分测试核查与实际执行。存在必要缺口先处理，不能只补结论标记。
+
 ## Required Audit Markers
 
 Final answers outside Plan Mode declare exactly one completion, documentation, and test conclusion using the installed language. English is the default. Put declarations on separate plain lines outside quotes and code blocks; include a concrete reason after ` - ` except for successful completion. Do not print both translations.

@@ -1,6 +1,6 @@
 {
   "name": "doc-phase-guard",
-  "version": "0.1.0+codex.20261130000100",
+  "version": "0.1.0+codex.20261204000100",
   "description": "Documentation initialization and independent documentation, unit-test, and completion audits for coding agents.",
   "author": {
     "name": "doc-phase-guard contributors"
