@@ -6,7 +6,7 @@ When a non-Plan turn is about to end, the agent must decide whether the work cha
 
 ## Audit checklist
 
-Both the first Stop and subsequent audit reminders contain a standalone checklist. Read the project entry document and affected docs, verify the root/category/topic index chain, synchronize confirmed knowledge, and remove stale or duplicate facts. Compare the effective goal block and latest user instructions against implementation and acceptance evidence. A reference to a goal filename in the checklist does not mean a goal was loaded; without a block, use the confirmed conversation rather than inventing file contents or creating a goal file just for the audit.
+Both the first Stop and subsequent audit reminders contain a standalone checklist. Read the project entry document and affected docs, verify the root/category/topic index chain, synchronize confirmed knowledge, and remove stale or duplicate facts. Review the supplied project goal, latest confirmed conversation, phase goals, and uncancelled commitments against implementation and acceptance evidence; the latest explicit user instructions take precedence. A reference to a goal filename in the checklist does not mean a goal was loaded; without a block, use the confirmed conversation rather than inventing file contents or creating a goal file just for the audit.
 
 Review requirement-to-case coverage, behavioral assertions, mocks, repeatability, and valid regression protection. Select test execution separately according to affected behavior and project rules, reporting actual commands and results. Respect discussion-only scope, Plan Mode, and writing/execution restrictions. The declarations below summarize this work; they are not the work itself.
 

@@ -72,7 +72,7 @@ python3 install.py --target antigravity --language en
 python3 install.py --target antigravity --antigravity-command company-agy --language zh
 ```
 
-Use `--skip-antigravity-install` to prepare without registration. If the command is missing, the installer prints the exact registration command; it does not fall back to a different executable or install the host. Restart the host session after registration. This targets the documented native plugin/hook API shared by current Antigravity surfaces; version 0.1.2 was validated and installed with official agy 1.5.23, and its installed hooks were exercised with native protocol fixtures; no authenticated model or GUI session was tested.
+Use `--skip-antigravity-install` to prepare without registration. If the command is missing, the installer prints the exact registration command; it does not fall back to a different executable or install the host. Restart the host session after registration. This targets the documented native plugin/hook API shared by current Antigravity surfaces; version 0.1.3 was validated and installed with official agy 1.5.23, and its installed hooks were exercised with native protocol fixtures; no authenticated model or GUI session was tested.
 
 反重力安装示例：`python3 install.py --target antigravity --language zh`。公司定制命令用 `--antigravity-command`。本机没有 `agy` 时会准备插件目录并输出手动注册命令，不会自动安装反重力客户端。
 

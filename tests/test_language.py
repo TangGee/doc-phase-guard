@@ -115,7 +115,7 @@ class LanguageTests(unittest.TestCase):
                     for phrase in (*phrases, 'AGENTS.md', 'docs/index.md'):
                         self.assertIn(phrase, prompt)
                     self.assertEqual(prompt.count('docs/index.md'), 1)
-                    self.assertNotIn('<doc_phase_guard_current_goal source=', prompt)
+                    self.assertNotIn('doc_phase_guard_current_goal', prompt)
             self.assertFalse((self.base / 'AGENT_GOAL.md').exists())
 
     def test_stop_reads_configured_goal_and_refreshes_it_on_retry(self):
@@ -125,6 +125,7 @@ class LanguageTests(unittest.TestCase):
         first = self.hook(last_assistant_message='Done.')['reason']
         self.assertIn('PROJECT_GOAL.md', first)
         self.assertIn('Implement the confirmed login rules.', first)
+        self.assertIn('<doc_phase_guard_current_goal source="overall-goal">', first)
         self.assertNotIn('{GOAL_FILE}', first)
         retry = self.hook(last_assistant_message='Not reviewed.')['reason']
         self.assertIn('Implement the confirmed login rules.', retry)
